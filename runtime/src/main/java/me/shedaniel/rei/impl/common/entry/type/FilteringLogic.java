@@ -99,20 +99,28 @@ public class FilteringLogic {
         async = entries.size() > 100 && async;
         FilteringContextImpl context = new FilteringContextImpl(async, entries);
         LinkedHashMap<FilteringRule<?>, Object> cache = prepareCache(rules, async, entries);
-        filter0(log, context, cache, entries);
+        filter0(log, context, cache);
         
         return context.stacks;
     }
     
-    private static void filter0(boolean log, FilteringContextImpl context, LinkedHashMap<FilteringRule<?>, Object> cache, Collection<EntryStack<?>> entries) {
+    public static Map<FilteringContextType, Set<HashedEntryStackWrapper>> hiddenWithWrappers(List<FilteringRule<?>> rules, boolean log, boolean async, Collection<HashedEntryStackWrapper> wrappers) {
+        async = wrappers.size() > 100 && async;
+        FilteringContextImpl context = FilteringContextImpl.fromWrappers(async, wrappers);
+        LinkedHashMap<FilteringRule<?>, Object> cache = prepareCache(rules, async, List.of());
+        filter0(log, context, cache);
+        
+        return context.stacks;
+    }
+    
+    private static void filter0(boolean log, FilteringContextImpl context, LinkedHashMap<FilteringRule<?>, Object> cache) {
         Stopwatch stopwatch = Stopwatch.createStarted();
         for (Map.Entry<FilteringRule<?>, Object> entry : cache.entrySet()) {
             stopwatch.reset().start();
             FilteringRule<?> rule = entry.getKey();
-            Object cacheObject = entry.getValue();
             context.handleResult((FilteringResultImpl) ((FilteringRule<Object>) rule).processFilteredStacks(context,
                     () -> new FilteringResultImpl(new ArrayList<>(), new ArrayList<>()),
-                    cache.get(rule), true));
+                    entry.getValue(), true));
             if (log) {
                 InternalLogger.getInstance().debug("Refiltered rule [%s] in %s.", rule.getType().toString(), stopwatch.stop().toString());
             }

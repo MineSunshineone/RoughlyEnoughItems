@@ -25,8 +25,8 @@ package me.shedaniel.rei.impl.client.search.argument;
 
 import com.google.common.base.MoreObjects;
 import com.google.common.collect.Lists;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import me.shedaniel.rei.api.client.gui.config.SearchMode;
 import me.shedaniel.rei.api.client.registry.entry.EntryRegistry;
 import me.shedaniel.rei.api.client.search.method.CharacterUnpackingInputMethod;
@@ -36,6 +36,8 @@ import me.shedaniel.rei.api.common.util.CollectionUtils;
 import me.shedaniel.rei.impl.client.search.IntRange;
 import me.shedaniel.rei.impl.client.search.argument.type.ArgumentType;
 import me.shedaniel.rei.impl.client.search.argument.type.ArgumentTypesRegistry;
+import me.shedaniel.rei.impl.client.search.argument.type.ModArgumentType;
+import me.shedaniel.rei.impl.client.search.argument.type.TagArgumentType;
 import me.shedaniel.rei.impl.client.search.collapsed.CollapsedEntriesCache;
 import me.shedaniel.rei.impl.client.search.result.ArgumentApplicableResult;
 import me.shedaniel.rei.impl.common.entry.type.EntryRegistryImpl;
@@ -58,13 +60,18 @@ import java.util.regex.Pattern;
 public class Argument<T, R> {
     public static final Object NO_CACHE = new Object();
     private static final AtomicReference<String> LAST_LANGUAGE = new AtomicReference<>();
-    public static ArgumentCache cache = new ArgumentCache();
+    private static final ThreadLocal<ResultSinkImpl<?>> THREAD_LOCAL_SINK = ThreadLocal.withInitial(ResultSinkImpl::new);
+    public static volatile ArgumentCache cache = new ArgumentCache();
     private final ArgumentType<T, R> argumentType;
     private final String text;
     private final T filterData;
     private final boolean regular;
     private final int start;
     private final int end;
+    @Nullable
+    private volatile InputMethod<?> cachedExpandedInputMethod;
+    @Nullable
+    private Iterable<?> cachedExpandedFilters;
     private static final Pattern SPLIT_PATTERN = Pattern.compile("(?:\"([^\"]*)\")|([^\\s]+)");
     
     public Argument(ArgumentType<T, R> argumentType, String text, boolean regular, T filterData, int start, int end, boolean lowercase) {
@@ -76,9 +83,15 @@ public class Argument<T, R> {
         this.end = end;
     }
     
-    public static void resetCache(boolean cache) {
+    public static void clearCache() {
         Argument.cache = new ArgumentCache();
         CollapsedEntriesCache.reset();
+        TagArgumentType.clearCache();
+        ModArgumentType.clearCache();
+    }
+    
+    public static void resetCache(boolean cache) {
+        clearCache();
         List<HashedEntryStackWrapper> stacks = CollectionUtils.map(((EntryRegistryImpl) EntryRegistry.getInstance()).getComplexList(),
                 HNEntryStackWrapper::normalize);
         if (cache) {
@@ -167,11 +180,27 @@ public class Argument<T, R> {
         }
     }
     
+    @SuppressWarnings("unchecked")
+    public <IM> Iterable<IM> getExpandedFilters(InputMethod<IM> inputMethod) {
+        if (this.cachedExpandedInputMethod == inputMethod && this.cachedExpandedFilters != null) {
+            return (Iterable<IM>) this.cachedExpandedFilters;
+        }
+        Iterable<IM> expanded = inputMethod.expendFilter(this.text);
+        List<IM> materialized = expanded instanceof List<IM> list ? list : Lists.newArrayList(expanded);
+        this.cachedExpandedFilters = materialized;
+        this.cachedExpandedInputMethod = inputMethod;
+        return materialized;
+    }
+    
     public static boolean matches(EntryStack<?> stack, long hashExact, List<CompoundArgument> compoundArguments, InputMethod<?> inputMethod) {
         if (compoundArguments.isEmpty()) return true;
         String newLanguage = Minecraft.getInstance().options.languageCode;
-        if (!Objects.equals(LAST_LANGUAGE.getAndSet(newLanguage), newLanguage)) {
-            resetCache(false);
+        if (!Objects.equals(LAST_LANGUAGE.get(), newLanguage)) {
+            if (!Objects.equals(LAST_LANGUAGE.getAndSet(newLanguage), newLanguage)) {
+                Argument.cache = new ArgumentCache();
+                TagArgumentType.clearCache();
+                ModArgumentType.clearCache();
+            }
         }
         
         a:
@@ -188,22 +217,28 @@ public class Argument<T, R> {
         return false;
     }
     
+    @SuppressWarnings("unchecked")
     private static <T> boolean matches(EntryStack<?> stack, long hashExact, AlternativeArgument alternativeArgument, InputMethod<T> inputMethod) {
         if (alternativeArgument.isEmpty()) return true;
-        ResultSinkImpl<T> sink = new ResultSinkImpl<>(inputMethod);
-        
-        for (Argument<?, ?> argument : alternativeArgument) {
-            sink.filters = inputMethod.expendFilter(argument.getText());
-            if (matches(argument.getArgument(), stack, hashExact, argument.filterData, sink) == argument.isRegular()) {
-                return true;
+        ResultSinkImpl<T> sink = (ResultSinkImpl<T>) THREAD_LOCAL_SINK.get();
+        sink.inputMethod = inputMethod;
+        try {
+            for (Argument<?, ?> argument : alternativeArgument) {
+                sink.filters = argument.getExpandedFilters(inputMethod);
+                if (matches(argument.getArgument(), stack, hashExact, argument.filterData, sink) == argument.isRegular()) {
+                    return true;
+                }
             }
+            
+            return false;
+        } finally {
+            sink.inputMethod = null;
+            sink.filters = null;
         }
-        
-        return false;
     }
     
     private static <T, R, B> boolean matches(ArgumentType<T, B> argumentType, EntryStack<?> stack, long hashExact, R filterData, ResultSinkImpl<?> sink) {
-        Long2ObjectMap<Object> map = Argument.cache.getSearchCache(argumentType);
+        ArgumentCache.StripedLong2ObjectMap map = Argument.cache.getSearchCache(argumentType);
         Object value = map.get(hashExact);
         if (value == null) {
             value = argumentType.cacheData(stack);
@@ -215,13 +250,10 @@ public class Argument<T, R> {
     }
     
     private static class ResultSinkImpl<T> implements ArgumentType.ResultSink {
-        private final InputMethod<T> inputMethod;
+        private InputMethod<T> inputMethod;
         private boolean matches;
         private Iterable<T> filters;
-        
-        public ResultSinkImpl(InputMethod<T> inputMethod) {
-            this.inputMethod = inputMethod;
-        }
+        private final IntArrayList scratchCodePoints = new IntArrayList();
         
         @Override
         public boolean testTrue() {
@@ -232,8 +264,15 @@ public class Argument<T, R> {
         public boolean testString(String text) {
             if (matches) return true;
             if (inputMethod instanceof CharacterUnpackingInputMethod im) {
+                IntArrayList codePoints = this.scratchCodePoints;
+                codePoints.clear();
+                for (int i = 0, len = text.length(); i < len; ) {
+                    int cp = text.codePointAt(i);
+                    codePoints.add(cp);
+                    i += Character.charCount(cp);
+                }
                 for (T filter : filters) {
-                    if (InputMethodMatcher.contains(im, IntList.of(text.codePoints().toArray()), (IntList) filter)) {
+                    if (InputMethodMatcher.contains(im, codePoints, (IntList) filter)) {
                         return matches = true;
                     }
                 }

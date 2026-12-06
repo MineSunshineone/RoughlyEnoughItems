@@ -46,12 +46,11 @@ import java.util.Optional;
 public class ScreenOverlayImplForge extends ScreenOverlayImpl {
     @Override
     public void renderTooltipInner(Screen screen, GuiGraphics graphics, Tooltip tooltip, int mouseX, int mouseY) {
-        graphics.pose().pushMatrix();
         EntryStack<?> stack = tooltip.getContextStack();
         ItemStack itemStack = stack.getType() == VanillaEntryTypes.ITEM ? stack.castValue() : ItemStack.EMPTY;
+        Font defaultFont = Minecraft.getInstance().font;
         List<Component> texts = CollectionUtils.filterAndMap(tooltip.entries(), Tooltip.Entry::isText, Tooltip.Entry::getAsText);
-        List<ClientTooltipComponent> components = ClientHooks.gatherTooltipComponents(itemStack, texts, Optional.empty(), mouseX, screen.width, screen.height, screen.getMinecraft().font);
-        components = new ArrayList<>(components);
+        List<ClientTooltipComponent> components = new ArrayList<>(ClientHooks.gatherTooltipComponents(itemStack, texts, Optional.empty(), mouseX, screen.width, screen.height, defaultFont));
         for (Tooltip.Entry entry : tooltip.entries()) {
             if (!entry.isText()) {
                 TooltipComponent component = entry.getAsTooltipComponent();
@@ -61,14 +60,19 @@ public class ScreenOverlayImplForge extends ScreenOverlayImpl {
                     continue;
                 }
                 
-                components.add(1, ClientTooltipComponent.create(component));
+                components.add(Math.min(1, components.size()), ClientTooltipComponent.create(component));
             }
         }
-        Font font = Minecraft.getInstance().font;
+        if (components.isEmpty()) return;
+        Font font = defaultFont;
         if (!itemStack.isEmpty()) {
             font = ClientHooks.getTooltipFont(itemStack, font);
         }
-        graphics.tooltip(font, components, mouseX, mouseY, DefaultTooltipPositioner.INSTANCE, tooltip.getTooltipStyle(), false);
-        graphics.pose().popMatrix();
+        graphics.pose().pushMatrix();
+        try {
+            graphics.tooltip(font, components, mouseX, mouseY, DefaultTooltipPositioner.INSTANCE, tooltip.getTooltipStyle(), false);
+        } finally {
+            graphics.pose().popMatrix();
+        }
     }
 }

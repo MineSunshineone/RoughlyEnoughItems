@@ -57,11 +57,16 @@ import java.util.stream.Stream;
 
 public class PaginatedEntryListWidget extends CollapsingEntryListWidget {
     private Button leftButton, rightButton;
-    private List<Widget> additionalWidgets;
+    private List<Widget> additionalWidgets = new ArrayList<>();
+    private List<Widget> allChildren = Collections.emptyList();
+    private final CollapsedEntriesBorderRenderer borderRenderer = new CollapsedEntriesBorderRenderer();
     private List</*EntryStack<?> | EntryIngredient*/ Object> stacks = new ArrayList<>();
     private Object2IntMap<CollapsedStack> collapsedStackIndices = new Object2IntOpenHashMap<>();
     protected List<EntryListStackEntry> entries = Collections.emptyList();
     private int page;
+    private int cachedLabelPage = -1;
+    private int cachedLabelTotalPages = -1;
+    private Component cachedPageLabel = Component.empty();
     
     public int getPage() {
         return page;
@@ -73,8 +78,9 @@ public class PaginatedEntryListWidget extends CollapsingEntryListWidget {
     
     @Override
     protected void renderEntries(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-        this.leftButton.setEnabled(getTotalPages() > 1);
-        this.rightButton.setEnabled(getTotalPages() > 1);
+        int totalPages = getTotalPages();
+        if (this.leftButton != null) this.leftButton.setEnabled(totalPages > 1);
+        if (this.rightButton != null) this.rightButton.setEnabled(totalPages > 1);
         
         if (ConfigObject.getInstance().doesCacheEntryRendering()) {
             for (EntryListStackEntry entry : entries) {
@@ -93,10 +99,9 @@ public class PaginatedEntryListWidget extends CollapsingEntryListWidget {
             }
         }
         
-        EntryRendererManager<EntryListStackEntry> manager = new EntryRendererManager<>(entries);
-        manager.render(debugger.debugTime, debugger.size, debugger.time, graphics, mouseX, mouseY, delta);
+        EntryRendererManager.renderEntries(debugger.debugTime, debugger.size, debugger.time, graphics, mouseX, mouseY, delta, entries);
         
-        new CollapsedEntriesBorderRenderer().render(graphics, entries, collapsedStackIndices);
+        borderRenderer.render(graphics, entries, collapsedStackIndices);
         
         for (Widget widget : additionalWidgets) {
             widget.render(graphics, mouseX, mouseY, delta);
@@ -108,6 +113,7 @@ public class PaginatedEntryListWidget extends CollapsingEntryListWidget {
     }
     
     public int getTotalPages(List<?> entries) {
+        if (entries.isEmpty()) return 0;
         return Mth.ceil(stacks.size() / (float) entries.size());
     }
     
@@ -126,7 +132,7 @@ public class PaginatedEntryListWidget extends CollapsingEntryListWidget {
                 }
             }
         }
-        page = Mth.clamp(page, 0, getTotalPages(entries) - 1);
+        page = Mth.clamp(page, 0, Math.max(0, getTotalPages(entries) - 1));
         int skip = Math.max(0, page * entries.size());
         List</*EntryStack<?> | List<EntryStack<?>>*/ Object> subList = stacks.subList(skip, Math.min(stacks.size(), skip + entries.size()));
         Int2ObjectMap<CollapsedStack> indexedCollapsedStack = getCollapsedStackIndexed();
@@ -151,6 +157,7 @@ public class PaginatedEntryListWidget extends CollapsingEntryListWidget {
             }
         }
         this.entries = entries;
+        this.allChildren = CollectionUtils.concatUnmodifiable(this.entries, this.additionalWidgets);
         this.collapsedStackIndices = new Object2IntOpenHashMap<>();
         int index = 0;
         for (CollapsedStack stack : collapsedStacks) {
@@ -180,18 +187,18 @@ public class PaginatedEntryListWidget extends CollapsingEntryListWidget {
     
     @Override
     public List<? extends Widget> children() {
-        return CollectionUtils.concatUnmodifiable(super.children(), additionalWidgets);
+        return allChildren;
     }
     
     @Override
     public void init(ScreenOverlayImpl overlay) {
-        Rectangle overlayBounds = overlay.getBounds();
+        Rectangle overlayBounds = Objects.requireNonNullElse(overlay.getBounds(), new Rectangle());
         this.additionalWidgets = new ArrayList<>();
         this.leftButton = Widgets.createButton(new Rectangle(overlayBounds.x, overlayBounds.y + (ConfigObject.getInstance().getSearchFieldLocation() == SearchFieldLocation.TOP_SIDE ? 24 : 0) + 5, 16, 16), Component.literal(""))
                 .onClick(button -> {
                     setPage(getPage() - 1);
                     if (getPage() < 0)
-                        setPage(getTotalPages() - 1);
+                        setPage(Math.max(0, getTotalPages() - 1));
                     updateEntriesPosition();
                 })
                 .containsMousePredicate((button, point) -> button.getBounds().contains(point) && overlay.isNotInExclusionZones(point.x, point.y))
@@ -228,23 +235,39 @@ public class PaginatedEntryListWidget extends CollapsingEntryListWidget {
                 }, getPage(), getTotalPages());
             }
         }).tooltip(Component.translatable("text.rei.go_back_first_page"), Component.literal(" "), Component.translatable("text.rei.shift_click_to", Component.translatable("text.rei.choose_page")).withStyle(ChatFormatting.GRAY)).focusable(false).onRender((matrices, label) -> {
-            label.setClickable(getTotalPages() > 1);
-            label.setMessage(Component.literal(String.format("%s/%s", getPage() + 1, Math.max(getTotalPages(), 1))));
+            int currentPage = getPage();
+            int totalPages = Math.max(getTotalPages(), 1);
+            label.setClickable(totalPages > 1);
+            if (currentPage != cachedLabelPage || totalPages != cachedLabelTotalPages) {
+                cachedLabelPage = currentPage;
+                cachedLabelTotalPages = totalPages;
+                cachedPageLabel = Component.literal((currentPage + 1) + "/" + totalPages);
+            }
+            label.setMessage(cachedPageLabel);
         }).rainbow(new Random().nextFloat() < 1.0E-4D || ClientHelperImpl.getInstance().isAprilFools.get() || ConfigManagerImpl.getInstance().getConfig().appearance.rainbow));
+        this.allChildren = CollectionUtils.concatUnmodifiable(this.entries, this.additionalWidgets);
     }
     
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double amountX, double amountY) {
         if (super.mouseScrolled(mouseX, mouseY, amountX, amountY)) return true;
         if (!Minecraft.getInstance().hasControlDown()) {
-            if (amountY > 0 && leftButton.isEnabled())
+            if (amountY > 0 && leftButton != null && leftButton.isEnabled())
                 leftButton.onClick();
-            else if (amountY < 0 && rightButton.isEnabled())
+            else if (amountY < 0 && rightButton != null && rightButton.isEnabled())
                 rightButton.onClick();
             else
                 return false;
             return true;
         }
         return false;
+    }
+    
+    @Override
+    public void clearEntriesOnQuit() {
+        super.clearEntriesOnQuit();
+        this.entries = Collections.emptyList();
+        this.allChildren = CollectionUtils.concatUnmodifiable(this.entries, this.additionalWidgets);
+        this.collapsedStackIndices.clear();
     }
 }

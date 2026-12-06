@@ -90,17 +90,41 @@ public enum BasicFilteringRuleImpl implements BasicFilteringRule<Unit> {
     }
     
     private void hideList(Collection<EntryStack<?>> stacks, LongCollection hashes, FilteringResult result, boolean async, LongSet filteredStacks) {
+        if (filteredStacks.isEmpty() || stacks.isEmpty()) {
+            return;
+        }
+        List<EntryStack<?>> hidden = null;
         LongIterator iterator = hashes.iterator();
-        result.hide(stacks.stream()
-                .filter(stack -> filteredStacks.contains(iterator.nextLong()))
-                .collect(Collectors.toList()));
+        for (EntryStack<?> stack : stacks) {
+            if (filteredStacks.contains(iterator.nextLong())) {
+                if (hidden == null) {
+                    hidden = new ArrayList<>();
+                }
+                hidden.add(stack);
+            }
+        }
+        if (hidden != null) {
+            result.hide(hidden);
+        }
     }
     
     private void showList(Collection<EntryStack<?>> stacks, LongCollection hashes, FilteringResult result, boolean async, LongSet filteredStacks) {
+        if (filteredStacks.isEmpty() || stacks.isEmpty()) {
+            return;
+        }
+        List<EntryStack<?>> shown = null;
         LongIterator iterator = hashes.iterator();
-        result.show(stacks.stream()
-                .filter(stack -> filteredStacks.contains(iterator.nextLong()))
-                .collect(Collectors.toList()));
+        for (EntryStack<?> stack : stacks) {
+            if (filteredStacks.contains(iterator.nextLong())) {
+                if (shown == null) {
+                    shown = new ArrayList<>();
+                }
+                shown.add(stack);
+            }
+        }
+        if (shown != null) {
+            result.show(shown);
+        }
     }
     
     @Override

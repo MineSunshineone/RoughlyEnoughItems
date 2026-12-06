@@ -52,6 +52,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.stream.Collectors;
 
 public class DisplayRegistryImpl extends AbstractDisplayRegistry<REIClientPlugin, DisplayRegistryImpl.ClientDisplaysHolder> implements DisplayRegistry, DisplayConsumerImpl, DisplayGeneratorsRegistryImpl {
@@ -67,30 +68,47 @@ public class DisplayRegistryImpl extends AbstractDisplayRegistry<REIClientPlugin
     private final Map<CategoryIdentifier<?>, List<DynamicDisplayGenerator<?>>> displayGenerators = new ConcurrentHashMap<>();
     private final List<DynamicDisplayGenerator<?>> globalDisplayGenerators = new ArrayList<>();
     private final List<DisplayVisibilityPredicate> visibilityPredicates = new ArrayList<>();
-    private final List<Runnable> jobs = new ArrayList<>();
+    private final Queue<Runnable> jobs = new ConcurrentLinkedQueue<>();
     private long lastAddWarning = -1;
     
     public DisplayRegistryImpl() {
-        super(ClientDisplaysHolder::new);
+        super(() -> new ClientDisplaysHolder(false));
         
         int[] tick = {0};
         ClientTickEvent.CLIENT_POST.register(instance -> {
             if (tick[0]++ % 20 == 0 && !PluginManager.areAnyReloading() && ReloadManagerImpl.countRunningReloadTasks() == 0 && Minecraft.getInstance().getConnection() != null) {
-                for (Runnable job : this.jobs) {
-                    try {
-                        job.run();
-                    } catch (Throwable throwable) {
-                        InternalLogger.getInstance().error("Failed to run job", throwable);
-                    }
-                }
-                
-                this.jobs.clear();
+                drainJobs();
             }
         });
     }
     
+    @Override
+    protected ClientDisplaysHolder createHolder() {
+        return new ClientDisplaysHolder(true);
+    }
+    
     public void addJob(Runnable job) {
         this.jobs.add(job);
+    }
+    
+    public void clearJobs() {
+        this.jobs.clear();
+    }
+    
+    public void clearOnQuit() {
+        this.jobs.clear();
+        this.setHolder(new ClientDisplaysHolder(false));
+    }
+    
+    private void drainJobs() {
+        Runnable job;
+        while ((job = this.jobs.poll()) != null) {
+            try {
+                job.run();
+            } catch (Throwable throwable) {
+                InternalLogger.getInstance().error("Failed to run job", throwable);
+            }
+        }
     }
     
     @Override
@@ -100,7 +118,7 @@ public class DisplayRegistryImpl extends AbstractDisplayRegistry<REIClientPlugin
     
     @Override
     public boolean add(Display display, @Nullable Object origin) {
-        if (!PluginManager.areAnyReloading()) {
+        if (!PluginManager.areAnyReloading() && !(origin instanceof ClientFallbackOrigin) && origin != SYNCED && !(origin instanceof RecipeDisplayEntry)) {
             if (lastAddWarning < 0 || System.currentTimeMillis() - lastAddWarning > 5000) {
                 InternalLogger.getInstance().warn("Detected runtime DisplayRegistry modification, this can be extremely dangerous!");
                 InternalLogger.getInstance().debug("Detected runtime DisplayRegistry modification, this can be extremely dangerous!", new Throwable());
@@ -108,6 +126,10 @@ public class DisplayRegistryImpl extends AbstractDisplayRegistry<REIClientPlugin
             lastAddWarning = System.currentTimeMillis();
         }
         
+        return DisplayValidator.validate(display) && super.add(display, origin);
+    }
+    
+    private boolean addInternal(Display display, @Nullable Object origin) {
         return DisplayValidator.validate(display) && super.add(display, origin);
     }
     
@@ -181,15 +203,7 @@ public class DisplayRegistryImpl extends AbstractDisplayRegistry<REIClientPlugin
         this.cache().endReload();
         InternalLogger.getInstance().debug("%d displays registration have completed", size());
         
-        for (Runnable job : this.jobs) {
-            try {
-                job.run();
-            } catch (Throwable throwable) {
-                InternalLogger.getInstance().error("Failed to run job", throwable);
-            }
-        }
-        
-        this.jobs.clear();
+        drainJobs();
     }
     
     public void addRecipes(List<RecipeDisplayEntry> entries) {
@@ -200,7 +214,7 @@ public class DisplayRegistryImpl extends AbstractDisplayRegistry<REIClientPlugin
             for (RecipeDisplayEntry entry : entries) {
                 try {
                     for (Display display : tryFillDisplay(entry.display(), DisplayAdditionReason.RECIPE_MANAGER, DisplayAdditionReason.withId(entry.id()))) {
-                        add(display, entry);
+                        addInternal(display, entry);
                     }
                 } catch (Throwable e) {
                     InternalLogger.getInstance().error("Failed to fill display for recipe: %s [%s]", entry.display(), entry.id(), e);
@@ -225,8 +239,8 @@ public class DisplayRegistryImpl extends AbstractDisplayRegistry<REIClientPlugin
                 }
                 try {
                     ClientFallbackOrigin origin = new ClientFallbackOrigin(entry.id());
-                    for (Display display : tryFillDisplay(entry.display(), DisplayAdditionReason.RECIPE_MANAGER, DisplayAdditionReason.withId(entry.id()))) {
-                        add(display, origin);
+                    for (Display display : tryFillDisplay(entry.display(), DisplayAdditionReason.RECIPE_MANAGER)) {
+                        addInternal(display, origin);
                     }
                 } catch (Throwable e) {
                     InternalLogger.getInstance().error("Failed to fill local fallback display for recipe: %s [%s]", entry.display(), entry.id(), e);
@@ -238,45 +252,54 @@ public class DisplayRegistryImpl extends AbstractDisplayRegistry<REIClientPlugin
 
     public void removeRecipes(Set<RecipeDisplayId> ids) {
         List<Display> toRemove = new LinkedList<>();
-        WeakHashMap<Display, Object> origins = this.holder().origins();
-        for (Map.Entry<Display, Object> entry : origins.entrySet()) {
-            if (entry.getValue() instanceof RecipeDisplayEntry displayEntry) {
-                if (ids.contains(displayEntry.id())) {
+        ClientDisplaysHolder holder = this.holder();
+        WeakHashMap<Display, Object> origins = holder.origins();
+        synchronized (origins) {
+            for (Map.Entry<Display, Object> entry : origins.entrySet()) {
+                if (entry.getValue() instanceof RecipeDisplayEntry displayEntry) {
+                    if (ids.contains(displayEntry.id())) {
+                        toRemove.add(entry.getKey());
+                    }
+                }
+            }
+        }
+        
+        for (Display display : toRemove) {
+            holder.remove(display);
+        }
+    }
+    
+    public void removeSyncedRecipes() {
+        List<Display> toRemove = new LinkedList<>();
+        ClientDisplaysHolder holder = this.holder();
+        WeakHashMap<Display, Object> origins = holder.origins();
+        synchronized (origins) {
+            for (Map.Entry<Display, Object> entry : origins.entrySet()) {
+                if (entry.getValue() == SYNCED) {
                     toRemove.add(entry.getKey());
                 }
             }
         }
         
         for (Display display : toRemove) {
-            this.holder().remove(display);
-        }
-    }
-    
-    public void removeSyncedRecipes() {
-        List<Display> toRemove = new LinkedList<>();
-        WeakHashMap<Display, Object> origins = this.holder().origins();
-        for (Map.Entry<Display, Object> entry : origins.entrySet()) {
-            if (entry.getValue() == SYNCED) {
-                toRemove.add(entry.getKey());
-            }
-        }
-        
-        for (Display display : toRemove) {
-            this.holder().remove(display);
+            holder.remove(display);
         }
     }
 
     public void removeFallbackRecipes() {
         List<Display> toRemove = new LinkedList<>();
-        WeakHashMap<Display, Object> origins = this.holder().origins();
-        for (Map.Entry<Display, Object> entry : origins.entrySet()) {
-            if (entry.getValue() instanceof ClientFallbackOrigin) {
-                toRemove.add(entry.getKey());
+        ClientDisplaysHolder holder = this.holder();
+        WeakHashMap<Display, Object> origins = holder.origins();
+        synchronized (origins) {
+            for (Map.Entry<Display, Object> entry : origins.entrySet()) {
+                if (entry.getValue() instanceof ClientFallbackOrigin) {
+                    toRemove.add(entry.getKey());
+                }
             }
         }
 
         for (Display display : toRemove) {
-            this.holder().remove(display);
+            holder.remove(display);
         }
     }
 
@@ -290,16 +313,19 @@ public class DisplayRegistryImpl extends AbstractDisplayRegistry<REIClientPlugin
             return;
         }
         List<Display> toRemove = new LinkedList<>();
-        WeakHashMap<Display, Object> origins = this.holder().origins();
-        for (Map.Entry<Display, Object> entry : origins.entrySet()) {
-            if (entry.getValue() instanceof ClientFallbackOrigin origin && ids.contains(origin.id())) {
-                toRemove.add(entry.getKey());
+        ClientDisplaysHolder holder = this.holder();
+        WeakHashMap<Display, Object> origins = holder.origins();
+        synchronized (origins) {
+            for (Map.Entry<Display, Object> entry : origins.entrySet()) {
+                if (entry.getValue() instanceof ClientFallbackOrigin origin && ids.contains(origin.id())) {
+                    toRemove.add(entry.getKey());
+                }
             }
         }
         InternalLogger.getInstance().info("[Local Recipes] Removing %d overlapping fallback displays superseded by server recipe add", toRemove.size());
 
         for (Display display : toRemove) {
-            this.holder().remove(display);
+            holder.remove(display);
         }
     }
 
@@ -341,7 +367,15 @@ public class DisplayRegistryImpl extends AbstractDisplayRegistry<REIClientPlugin
     }
     
     public static class ClientDisplaysHolder extends DisplaysHolderImpl.ByKey {
-        private final DisplayCache cache = new DisplayCacheImpl(false);
+        private final DisplayCache cache;
+        
+        public ClientDisplaysHolder() {
+            this(false);
+        }
+        
+        public ClientDisplaysHolder(boolean initCache) {
+            this.cache = new DisplayCacheImpl(initCache);
+        }
         
         @Override
         public void add(Display display, @Nullable Object origin) {

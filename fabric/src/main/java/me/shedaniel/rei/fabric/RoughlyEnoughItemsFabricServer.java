@@ -21,36 +21,20 @@
  * SOFTWARE.
  */
 
-package me.shedaniel.rei.mixin.forge;
+package me.shedaniel.rei.fabric;
 
-import me.shedaniel.rei.api.client.config.ConfigObject;
-import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
-import net.minecraft.client.gui.screens.inventory.EffectsInInventory;
-import org.spongepowered.asm.mixin.Final;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.Unique;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.ModifyVariable;
+import me.shedaniel.rei.RoughlyEnoughItemsCore;
+import me.shedaniel.rei.RoughlyEnoughItemsState;
+import net.fabricmc.api.DedicatedServerModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 
-@Mixin(EffectsInInventory.class)
-public abstract class MixinEffectsInInventory {
-    @Shadow
-    @Final
-    private AbstractContainerScreen<?> screen;
-    
-    @Unique
-    private boolean leftSideEffects() {
-        return ConfigObject.getInstance().isLeftSideMobEffects();
-    }
-
-    @ModifyVariable(method = "renderEffects", at = @At("HEAD"), ordinal = 0, argsOnly = true)
-    private int rei$moveEffectsToLeft(int k) {
-        if (!leftSideEffects()) return k;
-
-        int left = this.screen.leftPos;
-        boolean wide = left >= 120;
-
-        return wide ? left - 120 - 4 : left - 32 - 4;
+public class RoughlyEnoughItemsFabricServer implements DedicatedServerModInitializer {
+    @Override
+    public void onInitializeServer() {
+        ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) -> {
+            if (success && RoughlyEnoughItemsState.getErrors().isEmpty()) {
+                RoughlyEnoughItemsCore.reloadServerDisplays();
+            }
+        });
     }
 }

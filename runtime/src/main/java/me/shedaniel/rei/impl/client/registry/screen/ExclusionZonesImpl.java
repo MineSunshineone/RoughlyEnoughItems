@@ -38,11 +38,14 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.world.InteractionResult;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
 @ApiStatus.Internal
@@ -52,6 +55,70 @@ public class ExclusionZonesImpl implements ExclusionZones {
     
     private long lastArea = -1;
     private final Multimap<Class<?>, Function<Screen, Collection<Rectangle>>> list = HashMultimap.create();
+    private final Map<Class<?>, List<Function<Screen, Collection<Rectangle>>>> resolvedProvidersCache = new ConcurrentHashMap<>();
+    @Nullable
+    private Screen cachedScreen = null;
+    @Nullable
+    private List<Rectangle> cachedZones = null;
+    
+    public void invalidateFrameCache() {
+        this.cachedScreen = null;
+        this.cachedZones = null;
+    }
+    
+    private List<Function<Screen, Collection<Rectangle>>> getProviders(Class<?> screenClass) {
+        List<Function<Screen, Collection<Rectangle>>> cached = resolvedProvidersCache.get(screenClass);
+        if (cached != null) {
+            return cached;
+        }
+        List<Function<Screen, Collection<Rectangle>>> resolved = new ArrayList<>();
+        synchronized (list) {
+            for (Map.Entry<Class<?>, Collection<Function<Screen, Collection<Rectangle>>>> entry : list.asMap().entrySet()) {
+                if (entry.getKey().isAssignableFrom(screenClass)) {
+                    resolved.addAll(entry.getValue());
+                }
+            }
+        }
+        List<Function<Screen, Collection<Rectangle>>> snapshot = resolved.isEmpty() ? List.of() : List.copyOf(resolved);
+        resolvedProvidersCache.put(screenClass, snapshot);
+        return snapshot;
+    }
+    
+    private List<Rectangle> computeZones(Class<?> screenClass, Screen screen) {
+        List<Function<Screen, Collection<Rectangle>>> providers = getProviders(screenClass);
+        if (providers.isEmpty()) {
+            return List.of();
+        }
+        List<Rectangle> rectangles = null;
+        for (int i = 0, size = providers.size(); i < size; i++) {
+            Collection<Rectangle> provided = providers.get(i).apply(screen);
+            if (provided != null && !provided.isEmpty()) {
+                if (rectangles == null) {
+                    rectangles = new ArrayList<>(provided.size());
+                }
+                for (Rectangle zone : provided) {
+                    if (zone != null) {
+                        rectangles.add(zone);
+                    }
+                }
+            }
+        }
+        return rectangles == null ? List.of() : rectangles;
+    }
+    
+    private List<Rectangle> getSnapshotForScreen(Screen screen) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.isSameThread()) {
+            if (screen == this.cachedScreen && this.cachedZones != null) {
+                return this.cachedZones;
+            }
+            List<Rectangle> computed = computeZones(screen.getClass(), screen);
+            this.cachedScreen = screen;
+            this.cachedZones = computed;
+            return computed;
+        }
+        return computeZones(screen.getClass(), screen);
+    }
     
     @Override
     public <R extends Screen> boolean isHandingScreen(Class<R> screen) {
@@ -66,19 +133,15 @@ public class ExclusionZonesImpl implements ExclusionZones {
     @Override
     public InteractionResult isInZone(double mouseX, double mouseY) {
         Screen screen = Minecraft.getInstance().gui.screen();
-        Class<? extends Screen> screenClass = screen.getClass();
+        if (screen == null) {
+            return InteractionResult.PASS;
+        }
         
-        synchronized (list) {
-            for (Map.Entry<Class<?>, Collection<Function<Screen, Collection<Rectangle>>>> collectionEntry : list.asMap().entrySet()) {
-                if (collectionEntry.getKey().isAssignableFrom(screenClass)) {
-                    for (Function<Screen, Collection<Rectangle>> listSupplier : collectionEntry.getValue()) {
-                        for (Rectangle zone : listSupplier.apply(screen)) {
-                            if (zone.contains(mouseX, mouseY)) {
-                                return InteractionResult.FAIL;
-                            }
-                        }
-                    }
-                }
+        List<Rectangle> zones = getSnapshotForScreen(screen);
+        for (int i = 0, size = zones.size(); i < size; i++) {
+            Rectangle zone = zones.get(i);
+            if (zone != null && zone.contains(mouseX, mouseY)) {
+                return InteractionResult.FAIL;
             }
         }
         
@@ -95,7 +158,11 @@ public class ExclusionZonesImpl implements ExclusionZones {
     }
     
     private long currentHashCode(DisplayPanelLocation location) {
-        return areasHashCode(getExclusionZones(Minecraft.getInstance().gui.screen(), false));
+        Screen screen = Minecraft.getInstance().gui.screen();
+        if (screen == null) {
+            return areasHashCode(List.of());
+        }
+        return areasHashCode(getSnapshotForScreen(screen));
     }
     
     @Override
@@ -111,20 +178,14 @@ public class ExclusionZonesImpl implements ExclusionZones {
     }
     
     public List<Rectangle> getExclusionZones(Class<?> screenClass, Screen screen, boolean sort) {
-        if (screen == null || !screenClass.isAssignableFrom(screen.getClass())) {
+        if (screen == null || screenClass == null || !screenClass.isAssignableFrom(screen.getClass())) {
             return Lists.newArrayList();
         }
         
-        List<Rectangle> rectangles = Lists.newArrayList();
-        synchronized (list) {
-            for (Map.Entry<Class<?>, Collection<Function<Screen, Collection<Rectangle>>>> collectionEntry : list.asMap().entrySet()) {
-                if (collectionEntry.getKey().isAssignableFrom(screenClass)) {
-                    for (Function<Screen, Collection<Rectangle>> listSupplier : collectionEntry.getValue()) {
-                        rectangles.addAll(listSupplier.apply(screen));
-                    }
-                }
-            }
-        }
+        List<Rectangle> source = screenClass == screen.getClass()
+                ? getSnapshotForScreen(screen)
+                : computeZones(screenClass, screen);
+        List<Rectangle> rectangles = new ArrayList<>(source);
         if (sort) {
             rectangles.sort(RECTANGLE_COMPARER);
         }
@@ -133,7 +194,9 @@ public class ExclusionZonesImpl implements ExclusionZones {
     
     @Override
     public int getZonesCount() {
-        return list.size();
+        synchronized (list) {
+            return list.size();
+        }
     }
     
     @Override
@@ -141,6 +204,8 @@ public class ExclusionZonesImpl implements ExclusionZones {
         synchronized (list) {
             list.put(screenClass, screen -> ((ExclusionZonesProvider<T>) provider).provide((T) screen));
         }
+        resolvedProvidersCache.clear();
+        invalidateFrameCache();
         
         InternalLogger.getInstance().debug("Added exclusion zones provider: %s for %s", provider, screenClass.getName());
         if (!PluginManager.areAnyReloading()) {
@@ -150,8 +215,10 @@ public class ExclusionZonesImpl implements ExclusionZones {
     
     private long areasHashCode(List<Rectangle> exclusionZones) {
         int hashCode = 31;
-        for (Rectangle e : exclusionZones)
+        for (int i = 0, size = exclusionZones.size(); i < size; i++) {
+            Rectangle e = exclusionZones.get(i);
             hashCode = 31 * hashCode + (e == null ? 0 : e.hashCode());
+        }
         return hashCode;
     }
     

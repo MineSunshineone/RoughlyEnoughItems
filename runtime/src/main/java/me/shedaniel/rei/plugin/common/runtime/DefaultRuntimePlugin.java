@@ -72,6 +72,9 @@ public class DefaultRuntimePlugin implements REICommonPlugin {
                     @Override
                     public SlotAccessor read(AbstractContainerMenu menu, Player player, CompoundTag tag) {
                         int slot = tag.getInt("Slot").orElseThrow();
+                        if (slot < 0 || slot >= menu.slots.size()) {
+                            throw new IllegalArgumentException("Invalid menu slot index: " + slot);
+                        }
                         return new VanillaSlotAccessor(menu.slots.get(slot));
                     }
                     
@@ -92,6 +95,9 @@ public class DefaultRuntimePlugin implements REICommonPlugin {
                     @Override
                     public SlotAccessor read(AbstractContainerMenu menu, Player player, CompoundTag tag) {
                         int slot = tag.getInt("Slot").orElseThrow();
+                        if (slot < 0 || slot >= player.getInventory().getContainerSize()) {
+                            throw new IllegalArgumentException("Invalid player inventory slot index: " + slot);
+                        }
                         return new PlayerInventorySlotAccessor(player, slot);
                     }
                     

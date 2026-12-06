@@ -47,7 +47,7 @@ public class ErrorDisplayerImpl implements ErrorDisplayer.ErrorGuiInitializer {
                 } catch (Throwable ignored) {
                 }
                 minecraft.gui.setScreen(null);
-                minecraft.setScreenAndShow(screen1);
+                minecraft.gui.setScreen(screen1);
             }
         });
     }

@@ -88,85 +88,104 @@ public class PluginDetectorImpl implements PluginDetector {
         List<Map.Entry<REIPluginProvider<P>, List<String>>> list = new ArrayList<>();
         AnnotationUtils.<T, REIPluginProvider<P>>scanAnnotation(annotation, REIPluginProvider.class::isAssignableFrom, (modId, provider, clazz) -> {
             try {
-                list.add(new AbstractMap.SimpleEntry<>(provider.get(), modId));
+                REIPluginProvider<P> instance = provider.get();
+                if (instance != null) {
+                    list.add(new AbstractMap.SimpleEntry<>(instance, modId));
+                }
             } catch (Throwable throwable) {
-                throwable.printStackTrace();
+                AnnotationUtils.LOGGER.error("Failed to load plugin loader: " + clazz.getName(), throwable);
             }
         });
         return list;
     }
+
+    private static <P extends me.shedaniel.rei.api.common.plugins.REIPlugin<P>> void registerScannedPlugin(
+            PluginView<P> view, List<String> modId, Supplier<P> pluginSupplier, Class<P> clazz) {
+        try {
+            P instance = pluginSupplier.get();
+            if (instance != null) {
+                view.registerPlugin(wrapPlugin(modId, instance));
+            }
+        } catch (Throwable throwable) {
+            AnnotationUtils.LOGGER.error("Failed to register plugin: " + clazz.getName() + " [" + String.join(", ", modId) + "]", throwable);
+        }
+    }
+
+    private static <P extends me.shedaniel.rei.api.common.plugins.REIPlugin<P>> void registerLoaderPlugins(
+            PluginView<P> view,
+            List<Map.Entry<REIPluginProvider<me.shedaniel.rei.api.common.plugins.REIPlugin<?>>, List<String>>> entries,
+            Class<P> pluginClass) {
+        for (Map.Entry<REIPluginProvider<me.shedaniel.rei.api.common.plugins.REIPlugin<?>>, List<String>> entry : entries) {
+            if (entry.getKey() == null) continue;
+            try {
+                view.registerPlugin(wrapPlugin(entry.getValue(), wrapAndFilter(entry.getKey(), pluginClass)));
+            } catch (Throwable throwable) {
+                AnnotationUtils.LOGGER.error("Failed to register plugin loader [" + String.join(", ", entry.getValue()) + "]", throwable);
+            }
+        }
+    }
     
     @Override
     public void detectCommonPlugins() {
-        PluginView.getInstance().registerPlugin(wrapPlugin(Collections.singletonList("roughlyenoughitems"), new DefaultPluginImpl()));
-        PluginView.getInstance().registerPlugin(wrapPlugin(Collections.singletonList("roughlyenoughitems"), new DefaultRuntimePlugin()));
+        PluginView<REICommonPlugin> view = PluginView.getInstance();
+        view.registerPlugin(wrapPlugin(Collections.singletonList("roughlyenoughitems"), new DefaultPluginImpl()));
+        view.registerPlugin(wrapPlugin(Collections.singletonList("roughlyenoughitems"), new DefaultRuntimePlugin()));
         
         // Legacy Annotation
         AnnotationUtils.<REIPlugin, REICommonPlugin>scanAnnotation(REIPlugin.class, REICommonPlugin.class::isAssignableFrom, (modId, plugin, clazz) -> {
-            PluginView.getInstance().registerPlugin(wrapPlugin(modId, plugin.get()));
+            registerScannedPlugin(view, modId, plugin, clazz);
         });
         
         // Common plugins
         AnnotationUtils.<REIPluginCommon, REICommonPlugin>scanAnnotation(REIPluginCommon.class, REICommonPlugin.class::isAssignableFrom, (modId, plugin, clazz) -> {
-            PluginView.getInstance().registerPlugin(wrapPlugin(modId, plugin.get()));
+            registerScannedPlugin(view, modId, plugin, clazz);
         });
         
         // Dist plugins
         if (FMLEnvironment.getDist() == Dist.CLIENT) {
             AnnotationUtils.<REIPluginClient, REICommonPlugin>scanAnnotation(REIPluginClient.class, REICommonPlugin.class::isAssignableFrom, (modId, plugin, clazz) -> {
-                PluginView.getInstance().registerPlugin(wrapPlugin(modId, plugin.get()));
+                registerScannedPlugin(view, modId, plugin, clazz);
             });
         } else if (FMLEnvironment.getDist() == Dist.DEDICATED_SERVER) {
             AnnotationUtils.<REIPluginDedicatedServer, REICommonPlugin>scanAnnotation(REIPluginDedicatedServer.class, REICommonPlugin.class::isAssignableFrom, (modId, plugin, clazz) -> {
-                PluginView.getInstance().registerPlugin(wrapPlugin(modId, plugin.get()));
+                registerScannedPlugin(view, modId, plugin, clazz);
             });
         }
         
         // Loaders
-        for (Map.Entry<REIPluginProvider<me.shedaniel.rei.api.common.plugins.REIPlugin<?>>, List<String>> entry : loaderProvided.get()) {
-            PluginView.getInstance().registerPlugin(wrapPlugin(entry.getValue(), wrapAndFilter(entry.getKey(), REICommonPlugin.class)));
-        }
-        for (Map.Entry<REIPluginProvider<me.shedaniel.rei.api.common.plugins.REIPlugin<?>>, List<String>> entry : loaderProvidedCommon.get()) {
-            PluginView.getInstance().registerPlugin(wrapPlugin(entry.getValue(), wrapAndFilter(entry.getKey(), REICommonPlugin.class)));
-        }
-        for (Map.Entry<REIPluginProvider<me.shedaniel.rei.api.common.plugins.REIPlugin<?>>, List<String>> entry : loaderProvidedDist.get()) {
-            PluginView.getInstance().registerPlugin(wrapPlugin(entry.getValue(), wrapAndFilter(entry.getKey(), REICommonPlugin.class)));
-        }
+        registerLoaderPlugins(view, loaderProvided.get(), REICommonPlugin.class);
+        registerLoaderPlugins(view, loaderProvidedCommon.get(), REICommonPlugin.class);
+        registerLoaderPlugins(view, loaderProvidedDist.get(), REICommonPlugin.class);
     }
 
     @Override
     public Supplier<Runnable> detectClientPlugins() {
         return () -> () -> {
             if (FMLEnvironment.getDist() == Dist.CLIENT) {
-                PluginView.getClientInstance().registerPlugin(wrapPlugin(Collections.singletonList("roughlyenoughitems"), new DefaultClientPlugin()));
-                PluginView.getClientInstance().registerPlugin(wrapPlugin(Collections.singletonList("roughlyenoughitems"), new DefaultClientRuntimePlugin()));
-                PluginView.getClientInstance().registerPlugin(wrapPlugin(Collections.singletonList("roughlyenoughitems"), new HideIngredientsFromTagsPlugin()));
+                PluginView<REIClientPlugin> view = PluginView.getClientInstance();
+                view.registerPlugin(wrapPlugin(Collections.singletonList("roughlyenoughitems"), new DefaultClientPlugin()));
+                view.registerPlugin(wrapPlugin(Collections.singletonList("roughlyenoughitems"), new DefaultClientRuntimePlugin()));
+                view.registerPlugin(wrapPlugin(Collections.singletonList("roughlyenoughitems"), new HideIngredientsFromTagsPlugin()));
 
                 // Legacy Annotation
                 AnnotationUtils.<REIPlugin, REIClientPlugin>scanAnnotation(REIPlugin.class, REIClientPlugin.class::isAssignableFrom, (modId, plugin, clazz) -> {
-                    ((PluginView<REIClientPlugin>) PluginManager.getClientInstance()).registerPlugin(wrapPlugin(modId, plugin.get()));
+                    registerScannedPlugin(view, modId, plugin, clazz);
                 });
 
                 // Common plugins
                 AnnotationUtils.<REIPluginCommon, REIClientPlugin>scanAnnotation(REIPluginCommon.class, REIClientPlugin.class::isAssignableFrom, (modId, plugin, clazz) -> {
-                    ((PluginView<REIClientPlugin>) PluginManager.getClientInstance()).registerPlugin(wrapPlugin(modId, plugin.get()));
+                    registerScannedPlugin(view, modId, plugin, clazz);
                 });
 
                 // Dist plugins
                 AnnotationUtils.<REIPluginClient, REIClientPlugin>scanAnnotation(REIPluginClient.class, REIClientPlugin.class::isAssignableFrom, (modId, plugin, clazz) -> {
-                    ((PluginView<REIClientPlugin>) PluginManager.getClientInstance()).registerPlugin(wrapPlugin(modId, plugin.get()));
+                    registerScannedPlugin(view, modId, plugin, clazz);
                 });
 
                 // Loaders
-                for (Map.Entry<REIPluginProvider<me.shedaniel.rei.api.common.plugins.REIPlugin<?>>, List<String>> entry : loaderProvided.get()) {
-                    ((PluginView<REIClientPlugin>) PluginManager.getClientInstance()).registerPlugin(wrapPlugin(entry.getValue(), wrapAndFilter(entry.getKey(), REIClientPlugin.class)));
-                }
-                for (Map.Entry<REIPluginProvider<me.shedaniel.rei.api.common.plugins.REIPlugin<?>>, List<String>> entry : loaderProvidedCommon.get()) {
-                    ((PluginView<REIClientPlugin>) PluginManager.getClientInstance()).registerPlugin(wrapPlugin(entry.getValue(), wrapAndFilter(entry.getKey(), REIClientPlugin.class)));
-                }
-                for (Map.Entry<REIPluginProvider<me.shedaniel.rei.api.common.plugins.REIPlugin<?>>, List<String>> entry : loaderProvidedDist.get()) {
-                    ((PluginView<REIClientPlugin>) PluginManager.getClientInstance()).registerPlugin(wrapPlugin(entry.getValue(), wrapAndFilter(entry.getKey(), REIClientPlugin.class)));
-                }
+                registerLoaderPlugins(view, loaderProvided.get(), REIClientPlugin.class);
+                registerLoaderPlugins(view, loaderProvidedCommon.get(), REIClientPlugin.class);
+                registerLoaderPlugins(view, loaderProvidedDist.get(), REIClientPlugin.class);
             }
         };
 

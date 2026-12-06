@@ -25,6 +25,7 @@ package me.shedaniel.rei.impl.common.registry.displays;
 
 import com.google.common.collect.Multimaps;
 import com.google.common.collect.SetMultimap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import me.shedaniel.rei.api.common.category.CategoryIdentifier;
 import me.shedaniel.rei.api.common.display.Display;
@@ -63,10 +64,11 @@ public class DisplaysHolderImpl implements DisplaysHolder {
     
     @Override
     public boolean remove(Display display) {
-        if (this.displays.get(display.getCategoryIdentifier()).remove(display)) {
+        DisplaysList list = this.displays.get(display.getCategoryIdentifier());
+        if (list != null && list.remove(display)) {
             removeFallout(display);
-            if (this.displays.get(display.getCategoryIdentifier()).isEmpty()) {
-                this.displays.remove(display.getCategoryIdentifier());
+            if (list.isEmpty()) {
+                this.displays.remove(display.getCategoryIdentifier(), list);
             }
             return true;
         }
@@ -110,7 +112,7 @@ public class DisplaysHolderImpl implements DisplaysHolder {
     }
     
     public static class ByKey extends DisplaysHolderImpl implements DisplaysHolder.ByKey {
-        private final SetMultimap<DisplayKey, Display> displaysByKey = Multimaps.newSetMultimap(new IdentityHashMap<>(), ReferenceOpenHashSet::new);
+        private final SetMultimap<DisplayKey, Display> displaysByKey = Multimaps.newSetMultimap(new Object2ObjectOpenHashMap<>(), ReferenceOpenHashSet::new);
         
         @Override
         public void add(Display display, @Nullable Object origin) {

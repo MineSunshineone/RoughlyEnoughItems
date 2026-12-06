@@ -27,8 +27,8 @@ import com.google.common.base.Stopwatch;
 import com.mojang.datafixers.util.Either;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
-import it.unimi.dsi.fastutil.objects.Reference2ObjectMaps;
 import me.shedaniel.rei.api.common.util.CollectionUtils;
+import me.shedaniel.rei.impl.Internals;
 import me.shedaniel.rei.impl.common.InternalLogger;
 import me.shedaniel.rei.plugin.common.displays.tag.TagNodes;
 import net.minecraft.core.Registry;
@@ -56,39 +56,39 @@ public class MixinTagLoader<T> {
     
     @Inject(method = "loadPendingTags", at = @At("HEAD"))
     private static <T> void loadPendingTags(ResourceManager resourceManager, Registry<T> registry, CallbackInfoReturnable<Optional<Registry.PendingTags<T>>> cir) {
+        if (Internals.isTagCaptureSuppressed()) return;
         ResourceKey<? extends Registry<T>> resourceKey = registry.key();
         TagNodes.TAG_DIR_MAP.put(Registries.tagsDirPath(resourceKey), resourceKey);
     }
     
     @Inject(method = "build(Ljava/util/Map;)Ljava/util/Map;", at = @At("HEAD"))
     private void load(Map<Identifier, TagLoader.EntryWithSource> map, CallbackInfoReturnable<Map<Identifier, Collection<T>>> cir) {
+        if (Internals.isTagCaptureSuppressed()) return;
         TagNodes.RAW_TAG_DATA_MAP.put(directory, new HashMap<>());
         TagNodes.CURRENT_TAG_DIR.set(directory);
     }
     
     @Inject(method = "build(Ljava/util/Map;)Ljava/util/Map;", at = @At("RETURN"))
     private void loadPost(Map<Identifier, TagLoader.EntryWithSource> map, CallbackInfoReturnable<Map<Identifier, Collection<T>>> cir) {
+        if (Internals.isTagCaptureSuppressed()) return;
+        TagNodes.CURRENT_TAG_DIR.remove();
+        Map<TagNodes.CollectionWrapper<?>, TagNodes.RawTagData> rawMap = TagNodes.RAW_TAG_DATA_MAP.remove(directory);
+        ResourceKey<? extends Registry<?>> resourceKey = TagNodes.TAG_DIR_MAP.get(directory);
+        if (resourceKey == null) return;
+        if (rawMap == null || rawMap.isEmpty()) {
+            TagNodes.TAG_DATA_MAP.put(resourceKey, Map.of());
+            return;
+        }
         Map<TagNodes.CollectionWrapper<T>, Identifier> inverseMap = new HashMap<>(cir.getReturnValue().size());
         for (Map.Entry<Identifier, Collection<T>> entry : cir.getReturnValue().entrySet()) {
             inverseMap.put(new TagNodes.CollectionWrapper<>(entry.getValue()), entry.getKey());
         }
-        ResourceKey<? extends Registry<?>> resourceKey = TagNodes.TAG_DIR_MAP.get(directory);
-        if (resourceKey == null) return;
-        TagNodes.TAG_DATA_MAP.put(resourceKey, new HashMap<>());
-        Map<Identifier, TagNodes.TagData> tagDataMap = TagNodes.TAG_DATA_MAP.get(resourceKey);
-        if (tagDataMap == null) return;
+        Map<Identifier, TagNodes.TagData> localTagDataMap = new HashMap<>(rawMap.size());
         Registry<T> registry = ((Registry<Registry<T>>) BuiltInRegistries.REGISTRY).getValue((ResourceKey<Registry<T>>) resourceKey);
         Stopwatch stopwatch = Stopwatch.createStarted();
         
-        Iterator<Map.Entry<TagNodes.CollectionWrapper<?>, TagNodes.RawTagData>> entryIterator = TagNodes.RAW_TAG_DATA_MAP.getOrDefault(directory, Reference2ObjectMaps.emptyMap())
-                .entrySet().iterator();
-        
-        if (!entryIterator.hasNext()) return;
-        
-        while (entryIterator.hasNext()) {
-            Map.Entry<TagNodes.CollectionWrapper<?>, TagNodes.RawTagData> entry = entryIterator.next();
+        for (Map.Entry<TagNodes.CollectionWrapper<?>, TagNodes.RawTagData> entry : rawMap.entrySet()) {
             TagNodes.CollectionWrapper<?> tag = entry.getKey();
-            entryIterator.remove();
             
             if (registry != null) {
                 Identifier tagLoc = inverseMap.get(tag);
@@ -102,16 +102,18 @@ public class MixinTagLoader<T> {
                             elements.add(registry.getId(t));
                         }
                     }
-                    tagDataMap.put(tagLoc, new TagNodes.TagData(elements, rawTagData.otherTags()));
+                    localTagDataMap.put(tagLoc, new TagNodes.TagData(elements, rawTagData.otherTags()));
                 }
             }
         }
         
-        InternalLogger.getInstance().debug("Processed %d tags in %s for %s", tagDataMap.size(), stopwatch.stop(), resourceKey.identifier());
+        TagNodes.TAG_DATA_MAP.put(resourceKey, Map.copyOf(localTagDataMap));
+        InternalLogger.getInstance().debug("Processed %d tags in %s for %s", localTagDataMap.size(), stopwatch.stop(), resourceKey.identifier());
     }
     
     @Inject(method = "tryBuildTag", at = @At("RETURN"))
     private void load(TagEntry.Lookup<T> lookup, List<TagLoader.EntryWithSource> entries, CallbackInfoReturnable<Either<Collection<TagLoader.EntryWithSource>, Collection<T>>> cir) {
+        if (Internals.isTagCaptureSuppressed()) return;
         Collection<T> tag = cir.getReturnValue().right().orElse(null);
         if (tag != null) {
             String currentTagDirectory = TagNodes.CURRENT_TAG_DIR.get();

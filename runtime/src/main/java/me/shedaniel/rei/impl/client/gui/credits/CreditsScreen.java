@@ -145,7 +145,7 @@ public class CreditsScreen extends me.shedaniel.rei.impl.client.gui.screen.REISc
     }
     
     private void openPrevious() {
-        Minecraft.getInstance().setScreenAndShow(parent);
+        Minecraft.getInstance().gui.setScreen(parent);
     }
     
     @Override

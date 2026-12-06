@@ -161,16 +161,19 @@ public class Menu extends WidgetWithBounds implements LateRenderable {
         }
         currentY = innerBounds.y - scrolling.scrollAmountInt();
         graphics.enableScissor(scrolling.getScissorBounds().x, scrolling.getScissorBounds().y, scrolling.getScissorBounds().getMaxX(), scrolling.getScissorBounds().getMaxY());
-        for (FavoriteMenuEntry child : children()) {
-            boolean rendering = currentY + child.getEntryHeight() >= innerBounds.y && currentY <= innerBounds.getMaxY();
-            boolean containsMouse = contains && mouseY >= currentY && mouseY < currentY + child.getEntryHeight();
-            child.updateInformation(innerBounds.x, currentY, focused == child || containsMouse, containsMouse, rendering, getMaxEntryWidth());
-            if (rendering) {
-                child.render(graphics, mouseX, mouseY, delta);
+        try {
+            for (FavoriteMenuEntry child : children()) {
+                boolean rendering = currentY + child.getEntryHeight() >= innerBounds.y && currentY <= innerBounds.getMaxY();
+                boolean containsMouse = contains && mouseY >= currentY && mouseY < currentY + child.getEntryHeight();
+                child.updateInformation(innerBounds.x, currentY, focused == child || containsMouse, containsMouse, rendering, getMaxEntryWidth());
+                if (rendering) {
+                    child.render(graphics, mouseX, mouseY, delta);
+                }
+                currentY += child.getEntryHeight();
             }
-            currentY += child.getEntryHeight();
+        } finally {
+            graphics.disableScissor();
         }
-        graphics.disableScissor();
         setFocused(focused);
         scrolling.renderScrollBar(graphics, 0, REIRuntime.getInstance().isDarkThemeEnabled() ? 0.8f : 1f);
         scrolling.updatePosition(delta);

@@ -174,7 +174,7 @@ public interface AllREIConfigOptions {
     }).configure((access, option, onClose) -> {
         ConfigureCategoriesScreen screen = access.get(option);
         screen.parent = Minecraft.getInstance().gui.screen();
-        Minecraft.getInstance().setScreenAndShow(screen);
+        Minecraft.getInstance().gui.setScreen(screen);
     }).requiresLevel();
     CompositeOption<FilteringEntry> CUSTOMIZED_FILTERING = make("filtering.customized_filtering", i -> {
         return FilteringEntry.of(
@@ -187,7 +187,7 @@ public interface AllREIConfigOptions {
     }).configure((access, option, onClose) -> {
         FilteringEntry entry = access.get(option);
         entry.filteringRulesScreen().parent = Minecraft.getInstance().gui.screen();
-        Minecraft.getInstance().setScreenAndShow(entry.filteringRulesScreen());
+        Minecraft.getInstance().gui.setScreen(entry.filteringRulesScreen());
     }).requiresLevel();
     CompositeOption<Boolean> FILTER_DISPLAYS = make("filtering.filter_displays", i -> i.advanced.filtering.shouldFilterDisplays, (i, v) -> i.advanced.filtering.shouldFilterDisplays = v)
             .enabledDisabled();
@@ -216,7 +216,7 @@ public interface AllREIConfigOptions {
         CollapsibleConfigManager.getInstance().saveConfig();
         ((CollapsibleEntryRegistryImpl) CollapsibleEntryRegistry.getInstance()).recollectCustomEntries();
     }).configure((access, option, onClose) -> {
-        Minecraft.getInstance().setScreenAndShow(new CollapsibleEntriesScreen(onClose, access.get(option)));
+        Minecraft.getInstance().gui.setScreen(new CollapsibleEntriesScreen(onClose, access.get(option)));
     }).requiresLevel();
     CompositeOption<Boolean> FAVORITES_MODE = make("favorites.mode", i -> i.basics.favoritesEnabled, (i, v) -> i.basics.favoritesEnabled = v)
             .enabledDisabled();
@@ -257,14 +257,14 @@ public interface AllREIConfigOptions {
     CompositeOption<ForceLocalRecipesMode> FORCE_LOCAL_RECIPES = make("filtering.force_local_recipes", i -> i.advanced.miscellaneous.forceLocalRecipes, (i, v) -> i.advanced.miscellaneous.forceLocalRecipes = v)
             .enumOptions();
     CompositeOption<Object> PLUGINS_PERFORMANCE = make("debug.plugins_performance", i -> null, (i, v) -> new Object())
-            .details((access, option, onClose) -> Minecraft.getInstance().setScreenAndShow(new PerformanceScreen(onClose)))
+            .details((access, option, onClose) -> Minecraft.getInstance().gui.setScreen(new PerformanceScreen(onClose)))
             .requiresLevel();
     CompositeOption<Boolean> SEARCH_PERFORMANCE = make("debug.search_performance", i -> i.advanced.search.debugSearchTimeRequired, (i, v) -> i.advanced.search.debugSearchTimeRequired = v)
             .enabledDisabled();
     CompositeOption<Boolean> ENTRY_LIST_PERFORMANCE = make("debug.entry_list_performance", i -> i.advanced.layout.debugRenderTimeRequired, (i, v) -> i.advanced.layout.debugRenderTimeRequired = v)
             .enabledDisabled();
     CompositeOption<Object> DISPLAY_REGISTRY_ANALYSIS = make("debug.display_registry_analysis", i -> null, (i, v) -> new Object())
-            .details((access, option, onClose) -> Minecraft.getInstance().setScreenAndShow(new DisplayRegistryInfoScreen(onClose)))
+            .details((access, option, onClose) -> Minecraft.getInstance().gui.setScreen(new DisplayRegistryInfoScreen(onClose)))
             .requiresLevel();
     CompositeOption<Object> RELOAD_PLUGINS = make("reset.reload_plugins", i -> null, (i, v) -> new Object())
             .reload((access, option, onClose) -> {
@@ -276,7 +276,7 @@ public interface AllREIConfigOptions {
                         throw new RuntimeException(e);
                     }
                 }
-                Minecraft.getInstance().setScreenAndShow(new ConfigReloadingScreen(translatable("text.rei.config.is.reloading"), PluginManager::areAnyReloading, onClose, null));
+                Minecraft.getInstance().gui.setScreen(new ConfigReloadingScreen(translatable("text.rei.config.is.reloading"), PluginManager::areAnyReloading, onClose, null));
             }).requiresLevel();
     CompositeOption<Object> RELOAD_SEARCH = make("reset.reload_search", i -> null, (i, v) -> new Object())
             .reload((access, option, onClose) -> {

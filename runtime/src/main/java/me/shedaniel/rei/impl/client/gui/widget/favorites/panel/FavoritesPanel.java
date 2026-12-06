@@ -94,14 +94,17 @@ public class FavoritesPanel extends WidgetWithBounds {
         if (expendState.value()) {
             graphics.enableScissor(innerBounds.x, innerBounds.y, innerBounds.getMaxX(), innerBounds.getMaxY());
             graphics.pose().pushMatrix();
-            graphics.pose().translate(0, (float) -scroller.scrollAmount());
-            int y = innerBounds.y;
-            for (FavoritesPanelRow row : rows.get()) {
-                row.render(graphics, innerBounds, innerBounds.x, y, innerBounds.width, row.getRowHeight(), mouseX, mouseY + scroller.scrollAmountInt(), delta);
-                y += row.getRowHeight();
+            try {
+                graphics.pose().translate(0, (float) -scroller.scrollAmount());
+                int y = innerBounds.y;
+                for (FavoritesPanelRow row : rows.get()) {
+                    row.render(graphics, innerBounds, innerBounds.x, y, innerBounds.width, row.getRowHeight(), mouseX, mouseY + scroller.scrollAmountInt(), delta);
+                    y += row.getRowHeight();
+                }
+            } finally {
+                graphics.pose().popMatrix();
+                graphics.disableScissor();
             }
-            graphics.pose().popMatrix();
-            graphics.disableScissor();
         }
     }
     

@@ -111,7 +111,7 @@ public class DefaultPlugin implements BuiltinPlugin, REICommonPlugin {
     public void registerDisplays(ServerDisplayRegistry registry) {
         registry.beginRecipeFiller(CraftingRecipe.class)
                 .filterType(RecipeType.CRAFTING)
-                .fill(DefaultCraftingDisplay::of);
+                .fillMultiple(DefaultCraftingDisplay::ofAll);
         registry.beginRecipeFiller(SmeltingRecipe.class)
                 .filterType(RecipeType.SMELTING)
                 .fill(DefaultSmeltingDisplay::new);

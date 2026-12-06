@@ -79,7 +79,12 @@ public enum SimpleTransferHandlerImpl implements ClientInternals.SimpleTransferH
             return TransferHandler.Result.createSuccessful();
         }
         
-        context.getMinecraft().setScreenAndShow(containerScreen);
+        var connection = context.getMinecraft().getConnection();
+        if (connection == null) {
+            return TransferHandler.Result.createFailed(Component.translatable("error.rei.not.on.server"));
+        }
+        
+        context.getMinecraft().gui.setScreen(containerScreen);
         if (containerScreen instanceof AbstractRecipeBookScreen<?> screen) {
             screen.recipeBookComponent.ghostSlots.clear();
         }
@@ -87,7 +92,7 @@ public enum SimpleTransferHandlerImpl implements ClientInternals.SimpleTransferH
         NetworkManager.sendToServer(new REIPackets.MoveItemsNew(
                 context.getDisplay().getCategoryIdentifier().getIdentifier(),
                 context.isStackedCrafting(),
-                save(context, context.getMinecraft().getConnection().registryAccess(), inputs, inputSlots, inventorySlots)));
+                save(context, connection.registryAccess(), inputs, inputSlots, inventorySlots)));
         return TransferHandler.Result.createSuccessful();
     }
     
@@ -104,7 +109,10 @@ public enum SimpleTransferHandlerImpl implements ClientInternals.SimpleTransferH
         ListTag tag = new ListTag();
         
         for (SlotAccessor slot : slots) {
-            tag.add(SlotAccessorRegistry.getInstance().save(context.getMenu(), context.getMinecraft().player, slot));
+            CompoundTag saved = SlotAccessorRegistry.getInstance().save(context.getMenu(), context.getMinecraft().player, slot);
+            if (saved != null) {
+                tag.add(saved);
+            }
         }
         
         return tag;

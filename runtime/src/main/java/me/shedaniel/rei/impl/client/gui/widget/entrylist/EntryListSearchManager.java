@@ -96,37 +96,64 @@ public class EntryListSearchManager {
     }
     
     private List<HashedEntryStackWrapper> copyAndOrder(List<HashedEntryStackWrapper> list) {
-        list = new ArrayList<>(list);
         EntryPanelOrdering ordering = ConfigObject.getInstance().getItemListOrdering();
-        if (ordering == EntryPanelOrdering.NAME)
-            list.sort(ENTRY_NAME_COMPARER);
+        List<HashedEntryStackWrapper> result;
+        if (ordering == EntryPanelOrdering.NAME) {
+            int size = list.size();
+            record NamedEntry(HashedEntryStackWrapper wrapper, String name) {}
+            NamedEntry[] named = new NamedEntry[size];
+            for (int i = 0; i < size; i++) {
+                HashedEntryStackWrapper wrapper = list.get(i);
+                named[i] = new NamedEntry(wrapper, wrapper.unwrap().asFormatStrippedText().getString());
+            }
+            Arrays.sort(named, Comparator.comparing(NamedEntry::name));
+            result = new ArrayList<>(size);
+            for (int i = 0; i < size; i++) {
+                result.add(named[i].wrapper());
+            }
+        } else {
+            result = new ArrayList<>(list);
+        }
         // if (ordering == EntryPanelOrdering.GROUPS)
-            // list.sort(ENTRY_GROUP_COMPARER);
+            // result.sort(ENTRY_GROUP_COMPARER);
         if (!ConfigObject.getInstance().isItemListAscending()) {
-            Collections.reverse(list);
+            Collections.reverse(result);
         }
         
-        return list;
+        return result;
     }
     
     private List</*EntryStack<?> | CollapsedStack*/ Object> collapse(List<HashedEntryStackWrapper> stacks, BooleanSupplier isValid) {
         CollapsibleEntryRegistryImpl collapsibleRegistry = (CollapsibleEntryRegistryImpl) CollapsibleEntryRegistry.getInstance();
-        Map<CollapsibleEntryRegistryImpl.Entry, @Nullable CollapsedStack> entries = new HashMap<>();
         CollapsibleConfigManager.CollapsibleConfigObject collapsibleConfig = CollapsibleConfigManager.getInstance().getConfig();
+        Set<Identifier> disabledGroups = collapsibleConfig.disabledGroups.isEmpty()
+                ? Set.of()
+                : new HashSet<>(collapsibleConfig.disabledGroups);
+        
+        Map<Identifier, CollapsibleEntryRegistryImpl.Entry> cachedEntries = new HashMap<>();
+        List<CollapsibleEntryRegistryImpl.Entry> uncachedEntries = new ArrayList<>();
         
         for (CollapsibleEntryRegistryImpl.Entry entry : collapsibleRegistry.getEntries()) {
-            if (!collapsibleConfig.disabledGroups.contains(entry.getId())) {
-                entries.put(entry, null);
+            if (!disabledGroups.contains(entry.getId())) {
+                if (entry.canCache()) {
+                    cachedEntries.put(entry.getId(), entry);
+                } else {
+                    uncachedEntries.add(entry);
+                }
             }
         }
         
         for (CollapsibleEntryRegistryImpl.Entry entry : collapsibleRegistry.getCustomEntries()) {
-            if (!collapsibleConfig.disabledGroups.contains(entry.getId())) {
-                entries.put(entry, null);
+            if (!disabledGroups.contains(entry.getId())) {
+                if (entry.canCache()) {
+                    cachedEntries.put(entry.getId(), entry);
+                } else {
+                    uncachedEntries.add(entry);
+                }
             }
         }
         
-        if (entries.isEmpty()) return (List<Object>) (List<?>) new AbstractList<EntryStack<?>>() {
+        if (cachedEntries.isEmpty() && uncachedEntries.isEmpty()) return (List<Object>) (List<?>) new AbstractList<EntryStack<?>>() {
             
             @Override
             public int size() {
@@ -146,6 +173,10 @@ public class EntryListSearchManager {
         if (!isValid.getAsBoolean()) return List.of();
         
         List</*EntryStack<?> | CollapsedStack*/ Object> list = new ArrayList<>(stacks.size() + 10);
+        Map<CollapsibleEntryRegistryImpl.Entry, CollapsedStack> collapsedStacks = new IdentityHashMap<>();
+        CollapsedEntriesCache collapsedCache = CollapsedEntriesCache.getInstance();
+        boolean hasCached = !cachedEntries.isEmpty();
+        boolean hasUncached = !uncachedEntries.isEmpty();
         
         int i = 0;
         
@@ -153,32 +184,45 @@ public class EntryListSearchManager {
             long hashExact = wrapper.hashExact();
             EntryStack<?> stack = wrapper.unwrap();
             boolean matchedAny = false;
-            Set<Identifier> locations = CollapsedEntriesCache.getInstance().getEntries(hashExact);
             
-            for (Map.Entry<CollapsibleEntryRegistryImpl.Entry, @Nullable CollapsedStack> mapEntry : entries.entrySet()) {
-                CollapsibleEntryRegistryImpl.Entry entry = mapEntry.getKey();
-                boolean matches;
-                
-                if (!entry.canCache()) {
-                    matches = entry.getMatcher().matches(stack, hashExact);
-                } else {
-                    matches = locations != null && locations.contains(entry.getId());
-                }
-                
-                if (matches) {
-                    CollapsedStack collapsed = mapEntry.getValue();
-                    
-                    if (collapsed == null) {
-                        List<EntryStack<?>> ingredient = new ArrayList<>();
-                        ingredient.add(stack);
-                        collapsed = new CollapsedStack(ingredient, entry);
-                        mapEntry.setValue(collapsed);
-                        list.add(collapsed);
-                    } else {
-                        collapsed.getIngredient().add(stack);
+            if (hasCached) {
+                Set<Identifier> locations = collapsedCache.getEntries(hashExact);
+                if (locations != null) {
+                    for (Identifier location : locations) {
+                        CollapsibleEntryRegistryImpl.Entry entry = cachedEntries.get(location);
+                        if (entry != null) {
+                            CollapsedStack collapsed = collapsedStacks.get(entry);
+                            if (collapsed == null) {
+                                List<EntryStack<?>> ingredient = new ArrayList<>();
+                                ingredient.add(stack);
+                                collapsed = new CollapsedStack(ingredient, entry);
+                                collapsedStacks.put(entry, collapsed);
+                                list.add(collapsed);
+                            } else {
+                                collapsed.getIngredient().add(stack);
+                            }
+                            matchedAny = true;
+                        }
                     }
-                    
-                    matchedAny = true;
+                }
+            }
+            
+            if (hasUncached) {
+                for (int u = 0, un = uncachedEntries.size(); u < un; u++) {
+                    CollapsibleEntryRegistryImpl.Entry entry = uncachedEntries.get(u);
+                    if (entry.getMatcher().matches(stack, hashExact)) {
+                        CollapsedStack collapsed = collapsedStacks.get(entry);
+                        if (collapsed == null) {
+                            List<EntryStack<?>> ingredient = new ArrayList<>();
+                            ingredient.add(stack);
+                            collapsed = new CollapsedStack(ingredient, entry);
+                            collapsedStacks.put(entry, collapsed);
+                            list.add(collapsed);
+                        } else {
+                            collapsed.getIngredient().add(stack);
+                        }
+                        matchedAny = true;
+                    }
                 }
             }
             
@@ -190,6 +234,10 @@ public class EntryListSearchManager {
         }
         
         return list;
+    }
+    
+    public void clearCache() {
+        searchManager.clear();
     }
     
     public AsyncSearchManager getSearchManager() {

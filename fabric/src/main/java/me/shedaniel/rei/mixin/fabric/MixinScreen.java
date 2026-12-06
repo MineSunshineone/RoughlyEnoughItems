@@ -39,14 +39,21 @@ public class MixinScreen {
     @Unique
     private static final ThreadLocal<Boolean> REI_IN = ThreadLocal.withInitial(() -> false);
     
-    @Inject(method = "init(II)V", at = @At("HEAD"))
+    @Inject(method = "init(II)V", at = @At("HEAD"), cancellable = true)
     private void init(int i, int j, CallbackInfo ci) {
         if (!REI_IN.get()) {
+            boolean wasCurrentScreen = Minecraft.getInstance().gui.screen() == (Object) this;
             REI_IN.set(true);
-            for (Consumer<Screen> consumer : ErrorDisplayerImpl.consumerList) {
-                consumer.accept((Screen) (Object) this);
+            try {
+                for (Consumer<Screen> consumer : ErrorDisplayerImpl.consumerList) {
+                    consumer.accept((Screen) (Object) this);
+                }
+            } finally {
+                REI_IN.set(false);
             }
-            REI_IN.set(false);
+            if (wasCurrentScreen && Minecraft.getInstance().gui.screen() != (Object) this) {
+                ci.cancel();
+            }
         }
     }
 }

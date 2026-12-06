@@ -46,7 +46,30 @@ import net.minecraft.world.level.block.entity.BannerPatternLayers;
 import java.util.*;
 
 public class ShieldDecorationRecipeFiller implements CraftingRecipeFiller<ShieldDecorationRecipe> {
+    static List<ItemStack> randomizeBannersForColor(Item bannerItem, DyeColor[] colors, Holder<BannerPattern>[] allPatterns, Random random) {
+        List<ItemStack> out = new ArrayList<>();
+        out.add(new ItemStack(bannerItem));
+        if (allPatterns.length <= 1) return out;
+        
+        for (int i = 0; i < 2; i++) {
+            List<BannerPatternLayers.Layer> layers = new ArrayList<>();
+            for (int j = 0; j < 2; j++) {
+                Holder<BannerPattern> pattern = allPatterns[random.nextInt(allPatterns.length - 1) + 1];
+                layers.add(new BannerPatternLayers.Layer(pattern, colors[random.nextInt(colors.length)]));
+            }
+            ItemStack banner = new ItemStack(bannerItem);
+            banner.set(DataComponents.BANNER_PATTERNS, new BannerPatternLayers(layers));
+            out.add(banner);
+        }
+        
+        return out;
+    }
+    
     static List<Pair<DyeColor, ItemStack>> randomizeBanners() {
+        Optional<Registry<BannerPattern>> registry = BasicDisplay.registryAccess().lookup(Registries.BANNER_PATTERN);
+        if (registry.isEmpty()) return Collections.emptyList();
+        Holder<BannerPattern>[] allPatterns = registry.get().listElements().toArray(Holder[]::new);
+        
         List<Pair<DyeColor, ItemStack>> out = new ArrayList<>();
         DyeColor[] colors = DyeColor.values();
         Random random = new Random();
@@ -54,19 +77,7 @@ public class ShieldDecorationRecipeFiller implements CraftingRecipeFiller<Shield
         for (DyeColor color : colors) {
             Optional<Item> bannerOptional = BuiltInRegistries.ITEM.getOptional(Identifier.parse(color.getName() + "_banner"));
             if (bannerOptional.isEmpty()) continue;
-            out.add(Pair.of(color, new ItemStack(bannerOptional.get())));
-            
-            for (int i = 0; i < 2; i++) {
-                List<BannerPatternLayers.Layer> layers = new ArrayList<>();
-                Optional<Registry<BannerPattern>> registry = BasicDisplay.registryAccess().lookup(Registries.BANNER_PATTERN);
-                if (registry.isEmpty()) return Collections.emptyList();
-                Holder<BannerPattern>[] allPatterns = registry.get().listElements().toArray(Holder[]::new);
-                for (int j = 0; j < 2; j++) {
-                    Holder<BannerPattern> pattern = allPatterns[random.nextInt(allPatterns.length - 1) + 1];
-                    layers.add(new BannerPatternLayers.Layer(pattern, colors[random.nextInt(colors.length)]));
-                }
-                ItemStack banner = new ItemStack(bannerOptional.get());
-                banner.set(DataComponents.BANNER_PATTERNS, new BannerPatternLayers(layers));
+            for (ItemStack banner : randomizeBannersForColor(bannerOptional.get(), colors, allPatterns, random)) {
                 out.add(Pair.of(color, banner));
             }
         }

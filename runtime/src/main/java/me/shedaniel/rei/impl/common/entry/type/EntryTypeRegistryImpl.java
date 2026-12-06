@@ -27,6 +27,8 @@ import com.google.common.collect.BiMap;
 import com.google.common.collect.HashBasedTable;
 import com.google.common.collect.HashBiMap;
 import com.google.common.collect.Table;
+import dev.architectury.event.CompoundEventResult;
+import me.shedaniel.rei.api.common.entry.EntryStack;
 import me.shedaniel.rei.api.common.entry.type.EntryDefinition;
 import me.shedaniel.rei.api.common.entry.type.EntryType;
 import me.shedaniel.rei.api.common.entry.type.EntryTypeBridge;
@@ -39,7 +41,10 @@ import org.jetbrains.annotations.ApiStatus;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 
 @ApiStatus.Internal
 public class EntryTypeRegistryImpl implements EntryTypeRegistry {
@@ -92,6 +97,23 @@ public class EntryTypeRegistryImpl implements EntryTypeRegistry {
             return Collections.emptyList();
         }
         return (Iterable<EntryTypeBridge<A, B>>) list;
+    }
+    
+    @SuppressWarnings("unchecked")
+    public <A> void forEachBridged(EntryStack<A> stack, Consumer<EntryStack<?>> consumer) {
+        Map<Identifier, List<EntryTypeBridge<?, ?>>> row = this.typeBridges.row(stack.getType().getId());
+        if (row.isEmpty()) {
+            return;
+        }
+        for (List<EntryTypeBridge<?, ?>> bridges : row.values()) {
+            for (EntryTypeBridge<?, ?> rawBridge : bridges) {
+                EntryTypeBridge<A, ?> bridge = (EntryTypeBridge<A, ?>) rawBridge;
+                CompoundEventResult<? extends Stream<? extends EntryStack<?>>> result = bridge.bridge(stack);
+                if (result.isTrue() && result.object() != null) {
+                    result.object().forEach(consumer);
+                }
+            }
+        }
     }
     
     @Override

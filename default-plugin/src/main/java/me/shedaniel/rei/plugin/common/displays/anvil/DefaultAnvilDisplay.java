@@ -40,12 +40,15 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.Container;
 import net.minecraft.world.entity.EntityEquipment;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AnvilMenu;
 import net.minecraft.world.item.ItemStack;
 import org.apache.commons.lang3.tuple.Pair;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 
@@ -114,19 +117,80 @@ public class DefaultAnvilDisplay extends BasicDisplay {
     @ApiStatus.Internal
     @Environment(EnvType.CLIENT)
     public static Optional<Pair<ItemStack, Integer>> calculateOutput(ItemStack left, ItemStack right) {
-        try {
-            if (Minecraft.getInstance().player == null) return Optional.empty();
-            AnvilMenu menu = new AnvilMenu(0, new Inventory(Minecraft.getInstance().player, new EntityEquipment()));
-            menu.setItem(0, menu.incrementStateId(), left);
-            menu.setItem(1, menu.incrementStateId(), right);
-            ItemStack output = menu.getSlot(2).getItem().copy();
-            if (!output.isEmpty()) {
-                return Optional.of(Pair.of(output, menu.getCost()));
-            } else {
+        Calculator calculator = Calculator.create();
+        return calculator != null ? calculator.calculateOutput(left, right) : Optional.empty();
+    }
+    
+    @ApiStatus.Internal
+    @Environment(EnvType.CLIENT)
+    public static final class Calculator {
+        private final ReusableAnvilMenu menu;
+        
+        private Calculator(ReusableAnvilMenu menu) {
+            this.menu = menu;
+        }
+        
+        public static @Nullable Calculator create() {
+            try {
+                if (Minecraft.getInstance().player == null) return null;
+                return new Calculator(new ReusableAnvilMenu(Minecraft.getInstance().player));
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
+        
+        public Optional<Pair<ItemStack, Integer>> calculateOutput(ItemStack left, ItemStack right) {
+            try {
+                return menu.calculate(left, right);
+            } catch (Throwable ignored) {
                 return Optional.empty();
             }
-        } catch (Throwable ignored) {
-            return Optional.empty();
+        }
+    }
+    
+    @Environment(EnvType.CLIENT)
+    private static final class ReusableAnvilMenu extends AnvilMenu {
+        private boolean suppressSlotsChanged;
+        
+        private ReusableAnvilMenu(Player player) {
+            super(0, new Inventory(player, new EntityEquipment()));
+            setItemName("");
+        }
+        
+        @Override
+        public void slotsChanged(Container container) {
+            if (!suppressSlotsChanged) {
+                super.slotsChanged(container);
+            }
+        }
+        
+        private Optional<Pair<ItemStack, Integer>> calculate(ItemStack left, ItemStack right) {
+            setItemName("");
+            suppressSlotsChanged = true;
+            try {
+                inputSlots.setItem(0, left);
+                inputSlots.setItem(1, right);
+                resultSlots.setItem(0, ItemStack.EMPTY);
+            } finally {
+                suppressSlotsChanged = false;
+            }
+            try {
+                createResult();
+                ItemStack output = getSlot(2).getItem().copy();
+                if (!output.isEmpty()) {
+                    return Optional.of(Pair.of(output, getCost()));
+                }
+                return Optional.empty();
+            } finally {
+                suppressSlotsChanged = true;
+                try {
+                    inputSlots.setItem(0, ItemStack.EMPTY);
+                    inputSlots.setItem(1, ItemStack.EMPTY);
+                    resultSlots.setItem(0, ItemStack.EMPTY);
+                } finally {
+                    suppressSlotsChanged = false;
+                }
+            }
         }
     }
 }

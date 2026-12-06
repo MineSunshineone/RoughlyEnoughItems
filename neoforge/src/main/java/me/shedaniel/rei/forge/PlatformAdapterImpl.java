@@ -24,9 +24,7 @@
 package me.shedaniel.rei.forge;
 
 import me.shedaniel.rei.api.common.entry.EntryIngredient;
-import me.shedaniel.rei.api.common.entry.EntryStack;
 import me.shedaniel.rei.api.common.util.EntryIngredients;
-import me.shedaniel.rei.api.common.util.EntryStacks;
 import me.shedaniel.rei.impl.init.PlatformAdapter;
 import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.PackType;
@@ -52,17 +50,6 @@ public class PlatformAdapterImpl implements PlatformAdapter {
     @Override
     public EntryIngredient fromIngredient(Ingredient ingredient) {
         if (ingredient.isEmpty()) return EntryIngredient.empty();
-        if (ingredient.isCustom()) {
-            EntryIngredient.Builder result = EntryIngredient.builder();
-            ingredient.items().forEach(item -> {
-                EntryStack<?> stack = EntryStacks.ofItemHolder(item);
-                if (!stack.isEmpty()) {
-                    result.add(stack);
-                }
-            });
-            return result.build();
-        } else {
-            return EntryIngredients.ofItemsHolderSet(ingredient.values);
-        }
+        return EntryIngredients.ofSlotDisplay(ingredient.display());
     }
 }

@@ -52,13 +52,21 @@ public class CraftableFilter {
     
     public void tick() {
         if (dirty) return;
+        refresh(false);
+    }
+    
+    public void refreshNow() {
+        refresh(true);
+    }
+    
+    private void refresh(boolean force) {
+        if (Minecraft.getInstance().player == null) return;
         AbstractContainerMenu menu = Minecraft.getInstance().player.containerMenu;
         long currentMenuId = menu == null ? -1 : menu.containerId;
         if (currentMenuId != menuId) {
             menuId = currentMenuId;
             markDirty();
         }
-        if (dirty) return;
         
         Long2LongMap currentStacks;
         try {
@@ -67,11 +75,10 @@ public class CraftableFilter {
             throwable.printStackTrace();
             currentStacks = Long2LongMaps.EMPTY_MAP;
         }
-        if (!currentStacks.equals(this.invStacks)) {
+        if (force || !currentStacks.equals(this.invStacks)) {
             invStacks = currentStacks;
             markDirty();
         }
-        if (dirty) return;
     
         try {
             currentStacks = ClientHelperImpl.getInstance()._getContainerItemsTypes();
@@ -79,7 +86,7 @@ public class CraftableFilter {
             throwable.printStackTrace();
             currentStacks = Long2LongMaps.EMPTY_MAP;
         }
-        if (!currentStacks.equals(this.containerStacks)) {
+        if (force || !currentStacks.equals(this.containerStacks)) {
             containerStacks = currentStacks;
             markDirty();
         }

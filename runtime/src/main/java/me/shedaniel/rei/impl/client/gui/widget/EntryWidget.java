@@ -101,6 +101,7 @@ public class EntryWidget extends Slot implements DraggableStackProviderWidget {
     protected boolean interactableFavorites = true;
     protected boolean wasClicked = false;
     private final Rectangle bounds;
+    private final Rectangle scratchInnerBounds = new Rectangle();
     private final OriginalRetainingCyclingList<EntryStack<?>> stacks = new OriginalRetainingCyclingList<>(EntryStack::empty);
     private long lastCycleTime = -1;
     @Nullable
@@ -272,6 +273,33 @@ public class EntryWidget extends Slot implements DraggableStackProviderWidget {
         return this;
     }
     
+    @ApiStatus.Internal
+    public EntryWidget setSingleEntry(EntryStack<?> stack) {
+        Objects.requireNonNull(stack);
+        if (this.getCyclingEntries().setSingle(stack)) {
+            resetTransferCache();
+        }
+        if (removeTagMatch) tagMatch = null;
+        return this;
+    }
+    
+    @ApiStatus.Internal
+    public EntryWidget setEntriesList(List<EntryStack<?>> stacks) {
+        Objects.requireNonNull(stacks);
+        if (this.getCyclingEntries().setAll(stacks)) {
+            resetTransferCache();
+        }
+        if (removeTagMatch) tagMatch = null;
+        return this;
+    }
+    
+    protected void resetTransferCache() {
+        this.lastCheckTime = -1;
+        this.lastCheckedTime = -1;
+        this.display = null;
+        this.displayTooltipComponent = null;
+    }
+    
     @Override
     public Slot withEntriesListener(Consumer<Slot> listener) {
         this.getCyclingEntries().addListener($ -> listener.accept(this));
@@ -319,6 +347,11 @@ public class EntryWidget extends Slot implements DraggableStackProviderWidget {
     @Override
     public Rectangle getInnerBounds() {
         return new Rectangle(bounds.x + 1, bounds.y + 1, bounds.width - 2, bounds.height - 2);
+    }
+    
+    protected Rectangle getInnerBoundsInto(Rectangle out) {
+        out.setBounds(bounds.x + 1, bounds.y + 1, bounds.width - 2, bounds.height - 2);
+        return out;
     }
     
     @Nullable
@@ -411,28 +444,37 @@ public class EntryWidget extends Slot implements DraggableStackProviderWidget {
         return isHighlightEnabled();
     }
     
-    private NumberAnimator<Float> darkBackgroundAlpha = ValueAnimator.ofFloat()
-            .withConvention(() -> REIRuntime.getInstance().isDarkThemeEnabled() ? 1.0F : 0.0F, ValueAnimator.typicalTransitionTime())
-            .asFloat();
+    @Nullable
+    private NumberAnimator<Float> darkBackgroundAlpha;
     
     @ApiStatus.Internal
     public void setDarkBackgroundAlpha(NumberAnimator<Float> darkBackgroundAlpha) {
         this.darkBackgroundAlpha = darkBackgroundAlpha;
     }
     
+    private NumberAnimator<Float> getDarkBackgroundAlpha() {
+        if (this.darkBackgroundAlpha == null) {
+            this.darkBackgroundAlpha = ValueAnimator.ofFloat()
+                    .withConvention(() -> REIRuntime.getInstance().isDarkThemeEnabled() ? 1.0F : 0.0F, ValueAnimator.typicalTransitionTime())
+                    .asFloat();
+        }
+        return this.darkBackgroundAlpha;
+    }
+    
     protected void drawBackground(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
         if (background) {
-            darkBackgroundAlpha.update(delta);
+            NumberAnimator<Float> alpha = getDarkBackgroundAlpha();
+            alpha.update(delta);
             graphics.blit(RenderPipelines.GUI_TEXTURED, InternalTextures.CHEST_GUI_TEXTURE, bounds.x, bounds.y, 0, 222, bounds.width, bounds.height, 256, 256);
-            if (darkBackgroundAlpha.value() > 0.0F) {
-                graphics.blit(RenderPipelines.GUI_TEXTURED, InternalTextures.CHEST_GUI_TEXTURE_DARK, bounds.x, bounds.y, 0, 222, bounds.width, bounds.height, 256, 256, ARGB.white(darkBackgroundAlpha.value()));
+            if (alpha.value() > 0.0F) {
+                graphics.blit(RenderPipelines.GUI_TEXTURED, InternalTextures.CHEST_GUI_TEXTURE_DARK, bounds.x, bounds.y, 0, 222, bounds.width, bounds.height, 256, 256, ARGB.white(alpha.value()));
             }
         }
     }
     
     protected void drawCurrentEntry(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
         EntryStack<?> entry = getCurrentEntry();
-        entry.render(graphics, getInnerBounds(), mouseX, mouseY, delta);
+        entry.render(graphics, getInnerBoundsInto(scratchInnerBounds), mouseX, mouseY, delta);
     }
     
     protected void queueTooltip(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
@@ -486,24 +528,7 @@ public class EntryWidget extends Slot implements DraggableStackProviderWidget {
             if (tooltipProcessors != null) {
                 for (UnaryOperator<Tooltip> processor : tooltipProcessors) {
                     tooltip = processor.apply(tooltip);
-                }
-            }
-        }
-        
-        if (tooltip != null) {
-            if (interactableFavorites && ConfigObject.getInstance().doDisplayFavoritesTooltip() && !ConfigObject.getInstance().getFavoriteKeyCode().isUnknown()) {
-                String name = ConfigObject.getInstance().getFavoriteKeyCode().getLocalizedName().getString();
-                if (reverseFavoritesAction())
-                    tooltip.addAllTexts(Stream.of(I18n.get("text.rei.remove_favorites_tooltip", name).split("\n"))
-                            .map(Component::literal).collect(Collectors.toList()));
-                else
-                    tooltip.addAllTexts(Stream.of(I18n.get("text.rei.favorites_tooltip", name).split("\n"))
-                            .map(Component::literal).collect(Collectors.toList()));
-            }
-            
-            if (tooltipProcessors != null) {
-                for (UnaryOperator<Tooltip> processor : tooltipProcessors) {
-                    tooltip = processor.apply(tooltip);
+                    if (tooltip == null) return null;
                 }
             }
             
@@ -524,15 +549,24 @@ public class EntryWidget extends Slot implements DraggableStackProviderWidget {
         return tooltip;
     }
     
-    private final NumberAnimator<Float> darkHighlightedAlpha = ValueAnimator.ofFloat()
-            .withConvention(() -> REIRuntime.getInstance().isDarkThemeEnabled() ? 1.0F : 0.0F, ValueAnimator.typicalTransitionTime())
-            .asFloat();
+    @Nullable
+    private NumberAnimator<Float> darkHighlightedAlpha;
+    
+    private NumberAnimator<Float> getDarkHighlightedAlpha() {
+        if (this.darkHighlightedAlpha == null) {
+            this.darkHighlightedAlpha = ValueAnimator.ofFloat()
+                    .withConvention(() -> REIRuntime.getInstance().isDarkThemeEnabled() ? 1.0F : 0.0F, ValueAnimator.typicalTransitionTime())
+                    .asFloat();
+        }
+        return this.darkHighlightedAlpha;
+    }
     
     protected void drawHighlighted(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-        darkHighlightedAlpha.update(delta);
-        Rectangle bounds = getInnerBounds();
+        NumberAnimator<Float> alpha = getDarkHighlightedAlpha();
+        alpha.update(delta);
+        Rectangle bounds = getInnerBoundsInto(scratchInnerBounds);
         graphics.fillGradient(bounds.x, bounds.y, bounds.getMaxX(), bounds.getMaxY(), 0x80ffffff, 0x80ffffff);
-        int darkColor = 0x111111 | ((int) (90 * darkHighlightedAlpha.value()) << 24);
+        int darkColor = 0x111111 | ((int) (90 * alpha.value()) << 24);
         graphics.fillGradient(bounds.x, bounds.y, bounds.getMaxX(), bounds.getMaxY(), darkColor, darkColor);
     }
     
@@ -637,7 +671,7 @@ public class EntryWidget extends Slot implements DraggableStackProviderWidget {
                     if (transferResult.isBlocking()) {
                         minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK, 1.0F));
                         if (transferResult.isReturningToScreen() && Minecraft.getInstance().gui.screen() != containerScreen) {
-                            Minecraft.getInstance().setScreenAndShow(containerScreen);
+                            Minecraft.getInstance().gui.setScreen(containerScreen);
                             REIRuntime.getInstance().getOverlay().ifPresent(ScreenOverlay::queueReloadOverlay);
                         }
                         return true;

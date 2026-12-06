@@ -41,6 +41,7 @@ import me.shedaniel.rei.api.client.gui.compat.GuiGraphics;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
 import net.minecraft.world.inventory.tooltip.TooltipComponent;
+import org.joml.Matrix3x2f;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -99,11 +100,17 @@ public class DisplayTooltipComponent implements TooltipComponent, ClientTooltipC
         AutoCraftingEvaluator.AutoCraftingResult craftingResult = autoCraftingResult.get();
         if (craftingResult.hasApplicable && craftingResult.renderer != null) {
             guiGraphics.pose().pushMatrix();
-            Rectangle transformedBounds = MatrixUtils.transform(MatrixUtils.inverse(guiGraphics.pose()), new Rectangle(x + 2, y + 2, bounds.width, bounds.height));
-            Point mouse = MatrixUtils.transform(guiGraphics.pose(), PointHelper.ofMouse());
-            craftingResult.renderer.render(guiGraphics, mouse.x, mouse.y, Minecraft.getInstance().getDeltaTracker().getRealtimeDeltaTicks(),
-                    widgets, transformedBounds, display.provideInternalDisplay());
-            guiGraphics.pose().popMatrix();
+            try {
+                Matrix3x2f inverse = MatrixUtils.inverse(guiGraphics.pose());
+                if (inverse != null) {
+                    Rectangle transformedBounds = MatrixUtils.transform(inverse, new Rectangle(x + 2, y + 2, bounds.width, bounds.height));
+                    Point mouse = MatrixUtils.transform(guiGraphics.pose(), PointHelper.ofMouse());
+                    craftingResult.renderer.render(guiGraphics, mouse.x, mouse.y, Minecraft.getInstance().getDeltaTracker().getRealtimeDeltaTicks(),
+                            widgets, transformedBounds, display.provideInternalDisplay());
+                }
+            } finally {
+                guiGraphics.pose().popMatrix();
+            }
         }
         
         guiGraphics.pose().popMatrix();

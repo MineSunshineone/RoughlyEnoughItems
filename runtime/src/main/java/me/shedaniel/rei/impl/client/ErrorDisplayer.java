@@ -40,8 +40,8 @@ public class ErrorDisplayer {
                     if (RoughlyEnoughItemsState.getErrors().isEmpty()) {
                         RoughlyEnoughItemsState.clear();
                         RoughlyEnoughItemsState.continues();
-                        Minecraft.getInstance().setScreenAndShow(null);
-                        Minecraft.getInstance().setScreenAndShow(parent);
+                        Minecraft.getInstance().gui.setScreen(null);
+                        Minecraft.getInstance().gui.setScreen(parent);
                     } else {
                         Minecraft.getInstance().stop();
                     }

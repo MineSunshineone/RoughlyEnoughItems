@@ -52,7 +52,7 @@ public class PreFilteredEntryList implements FilteredEntryList {
     private final Long2BooleanMap cached = new Long2BooleanOpenHashMap();
     private final List<HNEntryStackWrapper> listView = new InternalListView();
     private final List<EntryStack<?>> simpleListView = new InternalSimpleListView(listView);
-    private long mod = 0;
+    private volatile long mod = 0;
     
     public PreFilteredEntryList(EntryRegistry registry, EntryRegistryList list) {
         this.registry = registry;
@@ -123,6 +123,9 @@ public class PreFilteredEntryList implements FilteredEntryList {
     
     @Override
     public void refreshFilteringFor(boolean log, @Nullable Set<FilteringRule<?>> refilterRules, Collection<EntryStack<?>> stacks, @Nullable LongCollection hashes) {
+        if (stacks.isEmpty()) {
+            return;
+        }
         this.mod++;
         
         if (hashes == null) {
@@ -138,6 +141,7 @@ public class PreFilteredEntryList implements FilteredEntryList {
             cached.remove(hash);
         }
         
+        List<HashedEntryStackWrapper> prehashedWrappers = null;
         List<FilteringRule<?>> rules = FilteringLogic.getRules();
         for (int i = rules.size() - 1; i >= 0; i--) {
             FilteringRule<?> rule = rules.get(i);
@@ -155,7 +159,14 @@ public class PreFilteredEntryList implements FilteredEntryList {
                     shown.removeAll(hashes);
                     mod++;
                 }
-                Map<FilteringContextType, Set<HashedEntryStackWrapper>> map = FilteringLogic.hidden(List.of(rule), log, true, stacks);
+                if (prehashedWrappers == null) {
+                    prehashedWrappers = new ArrayList<>(stacks.size());
+                    LongIterator hIt = hashes.iterator();
+                    for (EntryStack<?> stack : stacks) {
+                        prehashedWrappers.add(new HashedEntryStackWrapper(stack, hIt.nextLong()));
+                    }
+                }
+                Map<FilteringContextType, Set<HashedEntryStackWrapper>> map = FilteringLogic.hiddenWithWrappers(List.of(rule), log, true, prehashedWrappers);
                 Set<HashedEntryStackWrapper> hiddenWrappers = map.get(FilteringContextType.HIDDEN);
                 Set<HashedEntryStackWrapper> shownWrappers = map.get(FilteringContextType.SHOWN);
                 for (HashedEntryStackWrapper stack : hiddenWrappers) {
@@ -222,53 +233,47 @@ public class PreFilteredEntryList implements FilteredEntryList {
     }
     
     private class InternalListView extends AbstractList<HNEntryStackWrapper> {
-        private long prevMod = -1;
-        private List<HNEntryStackWrapper> stacks;
+        private volatile long prevMod = -1;
+        private volatile List<HNEntryStackWrapper> stacks = List.of();
+        
+        private List<HNEntryStackWrapper> snapshot() {
+            long currentMod = mod;
+            List<HNEntryStackWrapper> current = this.stacks;
+            if (this.prevMod == currentMod) {
+                return current;
+            }
+            synchronized (this) {
+                currentMod = mod;
+                if (this.prevMod == currentMod) {
+                    return this.stacks;
+                }
+                List<HNEntryStackWrapper> source = list.collectHN();
+                List<HNEntryStackWrapper> built = new ArrayList<>(source.size());
+                for (int i = 0, size = source.size(); i < size; i++) {
+                    HNEntryStackWrapper wrapper = source.get(i);
+                    if (isFiltered(wrapper.unwrap(), wrapper.hashExact())) {
+                        built.add(wrapper);
+                    }
+                }
+                this.stacks = built;
+                this.prevMod = currentMod;
+                return built;
+            }
+        }
         
         @Override
         public HNEntryStackWrapper get(int index) {
-            if (prevMod == mod) {
-                return stacks.get(index);
-            }
-            
-            if (index < list.size() / 5) {
-                return Iterators.get(iterator(), index);
-            }
-            
-            stacks = Lists.newArrayList(iterator());
-            prevMod = mod;
-            return stacks.get(index);
+            return snapshot().get(index);
         }
         
         @Override
         public int size() {
-            if (prevMod != mod) {
-                stacks = Lists.newArrayList(iterator());
-                prevMod = mod;
-            }
-            
-            return stacks.size();
+            return snapshot().size();
         }
         
         @Override
         public Iterator<HNEntryStackWrapper> iterator() {
-            if (prevMod == mod) {
-                return stacks.iterator();
-            }
-            
-            Iterator<HNEntryStackWrapper> iterator = list.collectHN().iterator();
-            return new AbstractIterator<>() {
-                @Nullable
-                @Override
-                protected HNEntryStackWrapper computeNext() {
-                    while (iterator.hasNext()) {
-                        HNEntryStackWrapper wrapper = iterator.next();
-                        if (isFiltered(wrapper.unwrap(), wrapper.hashExact())) return wrapper;
-                    }
-                    
-                    return endOfData();
-                }
-            };
+            return snapshot().iterator();
         }
     }
     

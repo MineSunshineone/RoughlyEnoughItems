@@ -24,13 +24,9 @@
 package me.shedaniel.rei.impl.client.search.argument;
 
 import com.google.common.collect.Lists;
-import it.unimi.dsi.fastutil.longs.Long2ObjectArrayMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
-import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
-import it.unimi.dsi.fastutil.shorts.Short2ObjectMap;
-import it.unimi.dsi.fastutil.shorts.Short2ObjectMaps;
-import it.unimi.dsi.fastutil.shorts.Short2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import me.shedaniel.rei.api.client.config.ConfigObject;
 import me.shedaniel.rei.api.common.util.CollectionUtils;
 import me.shedaniel.rei.impl.client.search.argument.type.ArgumentType;
@@ -45,21 +41,34 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 public class ArgumentCache {
     public static final ExecutorService EXECUTOR_SERVICE = new ThreadCreator("REI-Cache").asService(2);
-    private final Short2ObjectMap<Long2ObjectMap<Object>> cache = Short2ObjectMaps.synchronize(new Short2ObjectOpenHashMap<>());
+    private static final int FAST_CACHE_SIZE = 16;
+    private final AtomicReferenceArray<StripedLong2ObjectMap> fastCache = new AtomicReferenceArray<>(FAST_CACHE_SIZE);
+    private final ConcurrentHashMap<Integer, StripedLong2ObjectMap> overflowCache = new ConcurrentHashMap<>();
+    private volatile boolean nonEmpty = false;
     public Long prepareStart = null;
     public List<HashedEntryStackWrapper> prepareStacks = null;
     public CurrentStep currentStep = null;
     
-    public Long2ObjectMap<Object> getSearchCache(ArgumentType<?, ?> argumentType) {
-        short argumentIndex = (short) argumentType.getIndex();
-        Long2ObjectMap<Object> map = cache.get(argumentIndex);
-        if (map == null) {
-            cache.put(argumentIndex, map = Long2ObjectMaps.synchronize(new Long2ObjectOpenHashMap<>()));
+    public StripedLong2ObjectMap getSearchCache(ArgumentType<?, ?> argumentType) {
+        int argumentIndex = argumentType.getIndex();
+        if (argumentIndex >= 0 && argumentIndex < FAST_CACHE_SIZE) {
+            StripedLong2ObjectMap map = fastCache.get(argumentIndex);
+            if (map != null) return map;
+            StripedLong2ObjectMap created = new StripedLong2ObjectMap();
+            if (fastCache.compareAndSet(argumentIndex, null, created)) {
+                nonEmpty = true;
+                return created;
+            }
+            return fastCache.get(argumentIndex);
         }
-        return map;
+        nonEmpty = true;
+        return overflowCache.computeIfAbsent(argumentIndex, k -> new StripedLong2ObjectMap());
     }
     
     public void prepareFilter(Collection<HashedEntryStackWrapper> stacks, Collection<ArgumentType<?, ?>> argumentTypes) {
@@ -70,10 +79,11 @@ public class ArgumentCache {
         if (currentStep != null) return;
         try {
             prepareStart = Util.getEpochMillis();
-            List<Long2ObjectMap<Object>> caches = CollectionUtils.map(argumentTypes, this::getSearchCache);
+            List<StripedLong2ObjectMap> caches = CollectionUtils.map(argumentTypes, this::getSearchCache);
             prepareStacks = CollectionUtils.filterToList(stacks, stack -> {
-                for (Long2ObjectMap<Object> cache : caches) {
-                    if (!cache.containsKey(stack.hashExact())) {
+                long hash = stack.hashExact();
+                for (StripedLong2ObjectMap cache : caches) {
+                    if (!cache.containsKey(hash)) {
                         return true;
                     }
                 }
@@ -97,11 +107,11 @@ public class ArgumentCache {
     
     private void cache(Collection<ArgumentType<?, ?>> argumentTypes, @Nullable Executor executor) {
         int searchPartitionSize = ConfigObject.getInstance().getAsyncSearchPartitionSize();
-        List<CompletableFuture<Long2ObjectMap<Object>>> futures = Lists.newArrayList();
-        int[] sum = {0};
+        List<CompletableFuture<Long2ObjectOpenHashMap<Object>>> futures = Lists.newArrayList();
+        AtomicInteger sum = new AtomicInteger(0);
         
         for (ArgumentType<?, ?> argumentType : argumentTypes) {
-            Long2ObjectMap<Object> cacheMap = getSearchCache(argumentType);
+            StripedLong2ObjectMap cacheMap = getSearchCache(argumentType);
             CurrentStep.Step currentStage = currentStep.steps[currentStep.step] = new CurrentStep.Step(0, prepareStacks.size());
             currentStep.step++;
             
@@ -111,9 +121,12 @@ public class ArgumentCache {
                         }, Objects.requireNonNullElse(executor, EXECUTOR_SERVICE))
                         .whenComplete((map, throwable) -> {
                             if (map != null) {
-                                currentStage.stacks += map.size();
+                                int size = map.size();
+                                synchronized (currentStage) {
+                                    currentStage.stacks += size;
+                                }
                                 cacheMap.putAll(map);
-                                sum[0] += map.size();
+                                sum.addAndGet(size);
                             }
                         }));
             }
@@ -125,18 +138,19 @@ public class ArgumentCache {
             e.printStackTrace();
         } catch (InterruptedException ignore) {
         } finally {
-            InternalLogger.getInstance().log(ConfigObject.getInstance().doDebugSearchTimeRequired() ? Level.INFO : Level.TRACE, "Prepared " + sum[0] + " / " + (prepareStacks.size() * argumentTypes.size()) + " stacks for search arguments in " + (Util.getEpochMillis() - prepareStart) + "ms");
+            InternalLogger.getInstance().log(ConfigObject.getInstance().doDebugSearchTimeRequired() ? Level.INFO : Level.TRACE, "Prepared " + sum.get() + " / " + (prepareStacks.size() * argumentTypes.size()) + " stacks for search arguments in " + (Util.getEpochMillis() - prepareStart) + "ms");
         }
     }
     
-    private static Long2ObjectMap<Object> cacheStacks(ArgumentType<?, ?> argumentType, Long2ObjectMap<Object> cacheMap,
+    private static Long2ObjectOpenHashMap<Object> cacheStacks(ArgumentType<?, ?> argumentType, StripedLong2ObjectMap cacheMap,
             Collection<HashedEntryStackWrapper> stacks) {
-        Long2ObjectMap<Object> out = new Long2ObjectArrayMap<>(stacks.size() + 1);
+        Long2ObjectOpenHashMap<Object> out = new Long2ObjectOpenHashMap<>(stacks.size());
         for (HashedEntryStackWrapper stack : stacks) {
-            if (cacheMap.get(stack.hashExact()) == null) {
+            long hash = stack.hashExact();
+            if (cacheMap.get(hash) == null) {
                 try {
                     Object data = argumentType.cacheData(stack.unwrap());
-                    out.put(stack.hashExact(), data == null ? Argument.NO_CACHE : data);
+                    out.put(hash, data == null ? Argument.NO_CACHE : data);
                 } catch (Throwable ignored) {
                 }
             }
@@ -145,7 +159,70 @@ public class ArgumentCache {
     }
     
     public boolean isEmpty() {
-        return cache.isEmpty();
+        return !nonEmpty;
+    }
+    
+    public static final class StripedLong2ObjectMap {
+        private static final int STRIPE_COUNT = 16;
+        private static final int STRIPE_MASK = STRIPE_COUNT - 1;
+        @SuppressWarnings("unchecked")
+        private final Long2ObjectOpenHashMap<Object>[] stripes = new Long2ObjectOpenHashMap[STRIPE_COUNT];
+        private final ReentrantReadWriteLock[] locks = new ReentrantReadWriteLock[STRIPE_COUNT];
+        
+        public StripedLong2ObjectMap() {
+            for (int i = 0; i < STRIPE_COUNT; i++) {
+                stripes[i] = new Long2ObjectOpenHashMap<>();
+                locks[i] = new ReentrantReadWriteLock();
+            }
+        }
+        
+        private static int stripeIndex(long key) {
+            long h = key ^ (key >>> 32);
+            return (int) (h ^ (h >>> 16)) & STRIPE_MASK;
+        }
+        
+        @Nullable
+        public Object get(long key) {
+            int idx = stripeIndex(key);
+            ReentrantReadWriteLock.ReadLock lock = locks[idx].readLock();
+            lock.lock();
+            try {
+                return stripes[idx].get(key);
+            } finally {
+                lock.unlock();
+            }
+        }
+        
+        public boolean containsKey(long key) {
+            int idx = stripeIndex(key);
+            ReentrantReadWriteLock.ReadLock lock = locks[idx].readLock();
+            lock.lock();
+            try {
+                return stripes[idx].containsKey(key);
+            } finally {
+                lock.unlock();
+            }
+        }
+        
+        public void put(long key, Object value) {
+            int idx = stripeIndex(key);
+            ReentrantReadWriteLock.WriteLock lock = locks[idx].writeLock();
+            lock.lock();
+            try {
+                stripes[idx].put(key, value);
+            } finally {
+                lock.unlock();
+            }
+        }
+        
+        public void putAll(Long2ObjectOpenHashMap<Object> map) {
+            if (map.isEmpty()) return;
+            ObjectIterator<Long2ObjectMap.Entry<Object>> iterator = map.long2ObjectEntrySet().fastIterator();
+            while (iterator.hasNext()) {
+                Long2ObjectMap.Entry<Object> entry = iterator.next();
+                put(entry.getLongKey(), entry.getValue());
+            }
+        }
     }
     
     public static class CurrentStep {

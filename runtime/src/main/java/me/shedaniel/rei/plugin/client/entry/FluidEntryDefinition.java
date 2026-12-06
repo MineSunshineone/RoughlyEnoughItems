@@ -51,6 +51,7 @@ import net.minecraft.CrashReport;
 import net.minecraft.CrashReportCategory;
 import net.minecraft.client.Minecraft;
 import me.shedaniel.rei.api.client.gui.compat.GuiGraphics;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.texture.MissingTextureAtlasSprite;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
@@ -64,6 +65,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.TagKey;
+import net.minecraft.util.Mth;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.material.FlowingFluid;
@@ -225,18 +227,16 @@ public class FluidEntryDefinition implements EntryDefinition<FluidStack>, EntryS
             if (stack.isEmpty()) return;
             TextureAtlasSprite sprite = ClientFluidStackHooks.getStillTexture(stack);
             if (sprite == null) return;
+            if (bounds.width <= 0 || bounds.height <= 0) return;
+            float ratio = Mth.clamp(entry.get(EntryStack.Settings.FLUID_RENDER_RATIO), 0.0F, 1.0F);
+            if (ratio <= 0.0F) return;
             int color = ClientFluidStackHooks.getColor(stack);
-            
-            /*SpriteRenderer.beginPass()
-                    .setup(immediate, RenderType.solid())
-                    .sprite(sprite)
-                    .color(color)
-                    .light(0x00f000f0)
-                    .overlay(OverlayTexture.NO_OVERLAY)
-                    .alpha(0xff)
-                    .normal(graphics.pose(), 0, 0, 0)
-                    .position(graphics.pose(), bounds.x, bounds.getMaxY() - bounds.height * Mth.clamp(entry.get(EntryStack.Settings.FLUID_RENDER_RATIO), 0, 1), bounds.getMaxX(), bounds.getMaxY(), 0)
-                    .next(TextureAtlas.LOCATION_BLOCKS);*/
+            int argb = 0xFF000000 | color;
+            int fillHeight = Mth.ceil(bounds.height * ratio);
+            int y0 = bounds.getMaxY() - fillHeight;
+            int y1 = bounds.getMaxY();
+            float v0 = Mth.lerp(1.0F - (float) fillHeight / (float) bounds.height, sprite.getV0(), sprite.getV1());
+            graphics.innerBlit(RenderPipelines.GUI_TEXTURED, sprite.atlasLocation(), bounds.x, bounds.getMaxX(), y0, y1, sprite.getU0(), sprite.getU1(), v0, sprite.getV1(), argb);
         }
         
         @Override

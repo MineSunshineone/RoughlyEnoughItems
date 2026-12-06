@@ -24,7 +24,6 @@
 package me.shedaniel.rei.impl.client.gui.widget.entrylist;
 
 import com.google.common.base.Predicates;
-import com.google.common.collect.Lists;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -38,18 +37,21 @@ import me.shedaniel.rei.impl.client.gui.widget.EntryWidget;
 import me.shedaniel.rei.impl.common.entry.type.collapsed.CollapsedStack;
 import net.minecraft.client.Minecraft;
 import me.shedaniel.rei.api.client.gui.compat.GuiGraphics;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.util.Mth;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.stream.Stream;
 
 public class ScrolledEntryListWidget extends CollapsingEntryListWidget {
     private List</*EntryStack<?> | EntryIngredient*/ Object> stacks = new ArrayList<>();
-    protected List<EntryListStackEntry> entries = Collections.emptyList();
+    protected final List<EntryListStackEntry> slotPool = new ArrayList<>();
+    protected final List<EntryListStackEntry> visibleEntries = new ArrayList<>();
+    private final CollapsedEntriesBorderRenderer borderRenderer = new CollapsedEntriesBorderRenderer();
+    private final Object2IntMap<CollapsedStack> collapsedStackIndices = new Object2IntOpenHashMap<>();
+    private int poolEntrySize = -1;
+    private boolean poolZoomed = false;
     protected int blockedCount;
     protected final ScrollingContainer scrolling = new ScrollingContainer() {
         @Override
@@ -66,63 +68,89 @@ public class ScrolledEntryListWidget extends CollapsingEntryListWidget {
     @Override
     protected void renderEntries(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
         graphics.enableScissor(bounds.x, bounds.y, bounds.getMaxX(), bounds.getMaxY());
-        
-        int entrySize = entrySize();
-        int skip = Math.max(0, Mth.floor(scrolling.scrollAmount() / (float) entrySize));
-        int nextIndex = skip * innerBounds.width / entrySize;
-        this.blockedCount = 0;
-        EntryRendererManager<EntryListStackEntry> helper = new EntryRendererManager<>();
-        Int2ObjectMap<CollapsedStack> indexedCollapsedStack = getCollapsedStackIndexed();
-        int collapsedStacksIndex = 0;
-        Object2IntMap<CollapsedStack> collapsedStackIndices = new Object2IntOpenHashMap<>();
-        collapsedStackIndices.defaultReturnValue(-1);
-        
-        int i = nextIndex;
-        for (int cont = nextIndex; cont < entries.size(); cont++) {
-            EntryListStackEntry entry = entries.get(cont);
-            Rectangle entryBounds = entry.getBounds();
+        try {
+            int entrySize = entrySize();
+            int width = Math.max(1, innerBounds.width / entrySize);
+            int scrollAmountInt = scrolling.scrollAmountInt();
+            int skip = Math.max(0, Mth.floor(scrolling.scrollAmount() / (float) entrySize));
+            int nextIndex = skip * width;
+            this.blockedCount = 0;
+            this.visibleEntries.clear();
+            Int2ObjectMap<CollapsedStack> indexedCollapsedStack = getCollapsedStackIndexed();
+            int collapsedStacksIndex = 0;
+            if (!collapsedStackIndices.isEmpty()) collapsedStackIndices.clear();
+            collapsedStackIndices.defaultReturnValue(-1);
             
-            entryBounds.y = entry.backupY - scrolling.scrollAmountInt() - entryBounds.height / 2 + entrySize / 2;
-            if (entryBounds.y > this.bounds.getMaxY()) break;
-            if (stacks.size() <= i) break;
-            if (notSteppingOnExclusionZones(entryBounds.x, entryBounds.y, entryBounds.width, entryBounds.height)) {
-                /*EntryStack<?> | List<EntryStack<?>>*/
-                Object stack = stacks.get(i++);
-                entry.clearStacks();
-                
-                if (stack instanceof EntryStack<?> entryStack) {
-                    if (!entryStack.isEmpty()) {
-                        entry.entry(entryStack);
-                        helper.add(entry);
+            int poolSize = slotPool.size();
+            if (poolSize > 0) {
+                int i = nextIndex;
+                int maxY = this.bounds.getMaxY();
+                for (int cont = nextIndex, visited = 0; visited < poolSize; cont++, visited++) {
+                    int col = cont % width;
+                    int row = cont / width;
+                    int cellX = col * entrySize + innerBounds.x;
+                    int cellBaseY = row * entrySize + innerBounds.y;
+                    
+                    EntryListStackEntry entry = slotPool.get(cont % poolSize);
+                    Rectangle entryBounds = entry.getBounds();
+                    boolean reassigned = entry.assignedCell != cont;
+                    if (reassigned) {
+                        entry.assignedCell = cont;
+                        entry.backupY = cellBaseY;
+                        entry.resetForPoolReuse();
+                        entryBounds.setBounds(cellX, cellBaseY - scrollAmountInt, entrySize, entrySize);
+                    } else {
+                        entry.backupY = cellBaseY;
+                        entryBounds.x = cellX - entryBounds.width / 2 + entrySize / 2;
+                        entryBounds.y = cellBaseY - scrollAmountInt - entryBounds.height / 2 + entrySize / 2;
                     }
-                } else {
-                    List<EntryStack<?>> ingredient = (List<EntryStack<?>>) stack;
-                    if (!ingredient.isEmpty()) {
-                        entry.entries(ingredient);
-                        helper.add(entry);
+                    
+                    if (entryBounds.y > maxY) break;
+                    if (stacks.size() <= i) break;
+                    if (notSteppingOnExclusionZones(cellX, cellBaseY - scrollAmountInt, entrySize, entrySize)) {
+                        /*EntryStack<?> | List<EntryStack<?>>*/
+                        Object stack = stacks.get(i++);
+                        
+                        if (stack instanceof EntryStack<?> entryStack) {
+                            if (!entryStack.isEmpty()) {
+                                entry.setSingleEntry(entryStack);
+                                visibleEntries.add(entry);
+                            } else {
+                                entry.clearStacks();
+                            }
+                        } else {
+                            List<EntryStack<?>> ingredient = (List<EntryStack<?>>) stack;
+                            if (!ingredient.isEmpty()) {
+                                entry.setEntriesList(ingredient);
+                                visibleEntries.add(entry);
+                            } else {
+                                entry.clearStacks();
+                            }
+                        }
+                        
+                        CollapsedStack collapsedStack = indexedCollapsedStack.get(i - 1);
+                        if (collapsedStack != null && collapsedStack.getIngredient().size() > 1) {
+                            entry.collapsed(collapsedStack);
+                            if (!collapsedStackIndices.containsKey(collapsedStack)) {
+                                collapsedStackIndices.put(collapsedStack, collapsedStacksIndex++);
+                            }
+                        } else {
+                            entry.collapsed(null);
+                        }
+                    } else {
+                        blockedCount++;
                     }
                 }
-                
-                CollapsedStack collapsedStack = indexedCollapsedStack.get(i - 1);
-                if (collapsedStack != null && collapsedStack.getIngredient().size() > 1) {
-                    entry.collapsed(collapsedStack);
-                    if (!collapsedStackIndices.containsKey(collapsedStack)) {
-                        collapsedStackIndices.put(collapsedStack, collapsedStacksIndex++);
-                    }
-                } else {
-                    entry.collapsed(null);
-                }
-            } else {
-                blockedCount++;
             }
+            
+            EntryRendererManager.renderEntries(debugger.debugTime, debugger.size, debugger.time, graphics, mouseX, mouseY, delta, visibleEntries);
+            
+            borderRenderer.render(graphics, visibleEntries, collapsedStackIndices);
+            
+            scrolling.updatePosition(delta);
+        } finally {
+            graphics.disableScissor();
         }
-        
-        helper.render(debugger.debugTime, debugger.size, debugger.time, graphics, mouseX, mouseY, delta);
-        
-        new CollapsedEntriesBorderRenderer().render(graphics, helper, collapsedStackIndices);
-        
-        scrolling.updatePosition(delta);
-        graphics.disableScissor();
         if (scrolling.getMaxScroll() > 0) {
             scrolling.renderScrollBar(graphics, 0, REIRuntime.getInstance().isDarkThemeEnabled() ? 0.8f : 1f);
         }
@@ -130,23 +158,29 @@ public class ScrolledEntryListWidget extends CollapsingEntryListWidget {
     
     @Override
     protected void updateEntries(int entrySize, boolean zoomed) {
-        int width = innerBounds.width / entrySize;
-        int pageHeight = innerBounds.height / entrySize;
-        int slotsToPrepare = Math.max(stacks.size() * 3, width * pageHeight * 3);
-        int currentX = 0;
-        int currentY = 0;
-        List<EntryListStackEntry> entries = Lists.newArrayList();
-        for (int i = 0; i < slotsToPrepare; i++) {
-            int xPos = currentX * entrySize + innerBounds.x;
-            int yPos = currentY * entrySize + innerBounds.y;
-            entries.add((EntryListStackEntry) new EntryListStackEntry(this, xPos, yPos, entrySize, zoomed).noBackground());
-            currentX++;
-            if (currentX >= width) {
-                currentX = 0;
-                currentY++;
-            }
+        int width = Math.max(1, innerBounds.width / entrySize);
+        int span = Math.max(bounds.height, bounds.getMaxY() - innerBounds.y);
+        int poolRows = Math.max(1, Mth.ceil(span / (float) entrySize) + 3);
+        int targetPoolSize = width * poolRows;
+        
+        if (poolEntrySize != entrySize || poolZoomed != zoomed) {
+            slotPool.clear();
+            poolEntrySize = entrySize;
+            poolZoomed = zoomed;
         }
-        this.entries = entries;
+        
+        if (slotPool.size() > targetPoolSize) {
+            slotPool.subList(targetPoolSize, slotPool.size()).clear();
+        }
+        while (slotPool.size() < targetPoolSize) {
+            slotPool.add((EntryListStackEntry) new EntryListStackEntry(this, innerBounds.x, innerBounds.y, entrySize, zoomed).noBackground());
+        }
+        for (int i = 0; i < slotPool.size(); i++) {
+            EntryListStackEntry entry = slotPool.get(i);
+            entry.assignedCell = -1;
+            entry.resetForPoolReuse();
+        }
+        visibleEntries.clear();
     }
     
     @Override
@@ -186,17 +220,26 @@ public class ScrolledEntryListWidget extends CollapsingEntryListWidget {
     
     @Override
     public Stream<EntryStack<?>> getEntries() {
-        int skip = Math.max(0, Mth.floor(scrolling.scrollAmount() / (float) entrySize()));
-        int nextIndex = skip * innerBounds.width / entrySize();
-        return (Stream<EntryStack<?>>) (Stream<? extends EntryStack<?>>) entries.stream()
-                .skip(nextIndex)
-                .filter(entry -> entry.getBounds().y <= this.bounds.getMaxY())
-                .map(EntryWidget::getCurrentEntry)
-                .filter(Predicates.not(EntryStack::isEmpty));
+        return visibleEntries.stream()
+                .<EntryStack<?>>map(EntryWidget::getCurrentEntry)
+                .filter(stack -> !stack.isEmpty());
     }
     
     @Override
     protected List<EntryListStackEntry> getEntryWidgets() {
-        return entries;
+        return visibleEntries;
+    }
+    
+    @Override
+    public void clearEntriesOnQuit() {
+        super.clearEntriesOnQuit();
+        this.visibleEntries.clear();
+        this.collapsedStackIndices.clear();
+        for (int i = 0; i < slotPool.size(); i++) {
+            EntryListStackEntry entry = slotPool.get(i);
+            entry.assignedCell = -1;
+            entry.clearStacks();
+            entry.resetForPoolReuse();
+        }
     }
 }

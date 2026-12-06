@@ -52,6 +52,7 @@ import me.shedaniel.rei.api.client.overlay.ScreenOverlay;
 import me.shedaniel.rei.api.client.plugins.REIClientPlugin;
 import me.shedaniel.rei.api.client.registry.category.CategoryRegistry;
 import me.shedaniel.rei.api.client.registry.display.DisplayRegistry;
+import me.shedaniel.rei.api.client.registry.entry.EntryRegistry;
 import me.shedaniel.rei.api.client.registry.screen.ClickArea;
 import me.shedaniel.rei.api.client.registry.screen.OverlayDecider;
 import me.shedaniel.rei.api.client.registry.screen.ScreenRegistry;
@@ -145,8 +146,9 @@ public class RoughlyEnoughItemsCoreClient {
         InternalWidgets.attach();
         Internals.attachInstance((Supplier<ContextMap>) () -> {
             Minecraft client = Minecraft.getInstance();
-            if (client.level != null) {
-                return SlotDisplayContext.fromLevel(client.level);
+            var level = client.level;
+            if (level != null) {
+                return SlotDisplayContext.fromLevel(level);
             }
             return ContextMap.builder()
                     .set(SlotDisplayContext.REGISTRIES, Internals.getRegistryAccess())
@@ -255,8 +257,9 @@ public class RoughlyEnoughItemsCoreClient {
         NetworkManager.registerReceiver(NetworkManager.s2c(), REIPackets.CreateItemsMessage.TYPE, REIPackets.CreateItemsMessage.STREAM_CODEC, (payload, context) -> {
             ItemStack stack = payload.stack();
             String player = payload.playerName();
-            if (client.player != null) {
-                client.player.sendSystemMessage(Component.literal(I18n.get("text.rei.cheat_items").replaceAll("\\{item_name}", EntryStacks.of(stack.copy()).asFormattedText().getString()).replaceAll("\\{item_count}", stack.copy().getCount() + "").replaceAll("\\{player_name}", player)));
+            var localPlayer = client.player;
+            if (localPlayer != null) {
+                localPlayer.sendSystemMessage(Component.literal(I18n.get("text.rei.cheat_items").replace("{item_name}", EntryStacks.of(stack.copy()).asFormattedText().getString()).replace("{item_count}", String.valueOf(stack.getCount())).replace("{player_name}", player)));
             }
         });
         NetworkManager.registerReceiver(NetworkManager.s2c(), REIPackets.NotEnoughItems.TYPE, REIPackets.NotEnoughItems.STREAM_CODEC, (payload, context) -> {
@@ -333,9 +336,10 @@ public class RoughlyEnoughItemsCoreClient {
     
     private void registerEvents() {
         Minecraft client = Minecraft.getInstance();
-        final Identifier recipeButtonTex = Identifier.withDefaultNamespace("textures/gui/recipe_button.png");
+        final Identifier recipeButtonTex = RecipeBookComponent.RECIPE_BUTTON_SPRITES.enabled();
         MutableLong endReload = new MutableLong(-1);
         PRE_UPDATE_RECIPES.register((recipeAccess, registryAccess) -> {
+            endReload.setValue(-1);
             reloadPlugins(null, ReloadStage.START, registryAccess);
         });
         ClientRecipeUpdateEvent.EVENT.register(recipeManager -> {
@@ -365,10 +369,18 @@ public class RoughlyEnoughItemsCoreClient {
             registry.addJob(() -> registry.removeRecipes(ids));
         });
         ClientPlayerEvent.CLIENT_PLAYER_QUIT.register(player -> {
-            InternalLogger.getInstance().debug("Player quit, clearing reload tasks!");
+            InternalLogger.getInstance().debug("Player quit, clearing reload tasks and caches!");
             endReload.setValue(-1);
             ReloadManagerImpl.terminateReloadTasks();
             ClientRecipeFallback.reset();
+            REIRuntimeImpl.getInstance().clearScreensOnQuit();
+            SearchRuntime.clearCachesOnQuit();
+            if (DisplayRegistry.getInstance() instanceof DisplayRegistryImpl displayRegistry) {
+                displayRegistry.clearOnQuit();
+            }
+            if (EntryRegistry.getInstance() instanceof EntryRegistryImpl entryRegistry) {
+                entryRegistry.clearOnQuit();
+            }
         });
         ClientGuiEvent.INIT_PRE.register((screen, access) -> {
             List<ReloadStage> stages = ((PluginManagerImpl<REICommonPlugin>) PluginManager.getInstance()).getObservedStages();
@@ -406,7 +418,9 @@ public class RoughlyEnoughItemsCoreClient {
             }
         });
         ClientScreenInputEvent.MOUSE_CLICKED_PRE.register((minecraftClient, screen, event, doubleClick) -> {
-            isLeftMousePressed = true;
+            if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+                isLeftMousePressed = true;
+            }
             if (shouldReturn(screen) || screen instanceof DisplayScreen)
                 return EventResult.pass();
             resetFocused(screen);
@@ -420,7 +434,9 @@ public class RoughlyEnoughItemsCoreClient {
             return EventResult.pass();
         });
         ClientScreenInputEvent.MOUSE_RELEASED_PRE.register((minecraftClient, screen, event) -> {
-            isLeftMousePressed = false;
+            if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+                isLeftMousePressed = false;
+            }
             if (shouldReturn(screen) || screen instanceof DisplayScreen)
                 return EventResult.pass();
             resetFocused(screen);

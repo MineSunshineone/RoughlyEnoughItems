@@ -127,7 +127,7 @@ public class CollapsibleEntriesScreen extends me.shedaniel.rei.impl.client.gui.s
     }
     
     public static void setupCustom(Identifier id, String name, List<EntryStack<?>> stacks, CollapsibleConfigManager.CollapsibleConfigObject configObject, Runnable markDirty) {
-        Minecraft.getInstance().setScreenAndShow(new OptionEntriesScreen(Component.translatable("text.rei.collapsible.entries.custom.title"), Minecraft.getInstance().gui.screen()) {
+        Minecraft.getInstance().gui.setScreen(new OptionEntriesScreen(Component.translatable("text.rei.collapsible.entries.custom.title"), Minecraft.getInstance().gui.screen()) {
             private TextFieldListEntry entry;
             
             @Override
@@ -146,7 +146,7 @@ public class CollapsibleEntriesScreen extends me.shedaniel.rei.impl.client.gui.s
                 entryConsumer.accept(new ButtonListEntry(width - 36, $ -> Component.translatable("text.rei.collapsible.entries.custom.select"), ($, button) -> {
                     CustomCollapsibleEntrySelectionScreen screen = new CustomCollapsibleEntrySelectionScreen(stacks);
                     screen.parent = this.minecraft.gui.screen();
-                    this.minecraft.setScreenAndShow(screen);
+                    this.minecraft.gui.setScreen(screen);
                 }));
             }
             

@@ -71,14 +71,16 @@ public enum NbtHasherProviderImpl implements Internals.NbtHasherProvider {
         
         @Override
         public long hash(ComparisonContext context, DataComponentMap value) {
+            if (value == null) return 0L;
             return this.filter == null && value instanceof PatchedDataComponentMap ? value.hashCode() : hashIgnoringKeys(value);
         }
         
         private long hashIgnoringKeys(DataComponentMap tag) {
             long i = 1L;
             for (TypedDataComponent<?> entry : tag) {
-                if (filter.test(entry.type())) {
-                    i = i * 31 + (Objects.hashCode(entry.type()) ^ Objects.hashCode(entry.value()));
+                if (filter == null || filter.test(entry.type())) {
+                    int entryHash = Objects.hashCode(entry.type()) ^ Objects.hashCode(entry.value());
+                    i += 31L * entryHash + 17L;
                 }
             }
             return i;

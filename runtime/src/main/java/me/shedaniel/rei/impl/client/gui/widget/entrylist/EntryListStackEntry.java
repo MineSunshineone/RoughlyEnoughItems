@@ -52,8 +52,15 @@ import static me.shedaniel.rei.impl.client.gui.widget.entrylist.EntryListWidget.
 
 @SuppressWarnings("UnstableApiUsage")
 public class EntryListStackEntry extends DisplayedEntryWidget {
+    private static final List<FloatingRectangle> COLLAPSED_BOUNDS_SINGLE = List.of(new FloatingRectangle(0, 0, 1, 1));
+    private static final List<FloatingRectangle> COLLAPSED_BOUNDS_MULTIPLE = List.of(
+            new FloatingRectangle(0.44, 0.56, 0.9, 0.8),
+            new FloatingRectangle(0.56, 0.44, 0.9, 0.8)
+    );
     private final CollapsingEntryListWidget parent;
+    private final Rectangle scratchCollapsedRenderBounds = new Rectangle();
     public EntryStack<?> our;
+    int assignedCell = -1;
     private NumberAnimator<Double> size = null;
     private CollapsedStack collapsedStack = null;
     private List<FloatingRectangle> collapsedBounds = null;
@@ -72,6 +79,23 @@ public class EntryListStackEntry extends DisplayedEntryWidget {
                         boolean hovering = mouseX >= x1 && mouseX < x1 + entrySize && mouseY >= y1 && mouseY < y1 + entrySize;
                         return hovering ? 1.5 : 1.0;
                     }, 200);
+        }
+    }
+    
+    @Override
+    protected void resetTransferCache() {
+        super.resetTransferCache();
+        this.our = null;
+    }
+    
+    void resetForPoolReuse() {
+        this.wasClicked = false;
+        this.our = null;
+        this.collapsedStack = null;
+        this.collapsedBounds = null;
+        resetTransferCache();
+        if (this.size != null) {
+            this.size.setAs(1.0);
         }
     }
     
@@ -146,7 +170,8 @@ public class EntryListStackEntry extends DisplayedEntryWidget {
                 
                 double scaledSize = value.width * fullSize;
                 
-                stack.render(graphics, new Rectangle(x - scaledSize / 2, y - scaledSize / 2, scaledSize, scaledSize), mouseX, mouseY, delta);
+                scratchCollapsedRenderBounds.setBounds(x - scaledSize / 2, y - scaledSize / 2, scaledSize, scaledSize);
+                stack.render(graphics, scratchCollapsedRenderBounds, mouseX, mouseY, delta);
             }
         } else {
             super.drawCurrentEntry(graphics, mouseX, mouseY, delta);
@@ -167,7 +192,7 @@ public class EntryListStackEntry extends DisplayedEntryWidget {
                     CollapsedStack stack = parent.getCollapsedStackIndexed().get(i);
                     
                     if (stack == collapsedStack) {
-                        paginatedList.setPage(Mth.clamp(i / paginatedList.getEntryWidgets().size(), 0, paginatedList.getTotalPages() - 1));
+                        paginatedList.setPage(Mth.clamp(i / Math.max(1, paginatedList.getEntryWidgets().size()), 0, Math.max(0, paginatedList.getTotalPages() - 1)));
                         break;
                     }
                 }
@@ -182,17 +207,20 @@ public class EntryListStackEntry extends DisplayedEntryWidget {
     }
     
     public void collapsed(CollapsedStack collapsedStack) {
+        if (this.collapsedStack == collapsedStack && collapsedStack == null) {
+            return;
+        }
         this.collapsedStack = collapsedStack;
         if (collapsedStack == null) {
             this.collapsedBounds = null;
         } else {
-            List<EntryStack<?>> ingredient = collapsedStack.getIngredient();
-            if (ingredient.size() == 0) this.collapsedBounds = null;
-            else if (ingredient.size() == 1) {
-                this.collapsedBounds = List.of(new FloatingRectangle(0, 0, 1, 1));
+            int size = collapsedStack.getIngredient().size();
+            if (size == 0) {
+                this.collapsedBounds = null;
+            } else if (size == 1) {
+                this.collapsedBounds = COLLAPSED_BOUNDS_SINGLE;
             } else {
-                this.collapsedBounds = List.of(new FloatingRectangle(0.44, 0.56, 0.9, 0.8),
-                        new FloatingRectangle(0.56, 0.44, 0.9, 0.8));
+                this.collapsedBounds = COLLAPSED_BOUNDS_MULTIPLE;
             }
         }
     }

@@ -100,9 +100,12 @@ public class DisplayHistoryWidget extends WidgetWithBounds implements DraggableC
             if (shouldScissor) {
                 graphics.enableScissor(getBounds().x, getBounds().y, getBounds().getMaxX(), getBounds().getMaxY());
             }
-            entry.render(graphics, mouseX, mouseY, delta);
-            if (shouldScissor) {
-                graphics.disableScissor();
+            try {
+                entry.render(graphics, mouseX, mouseY, delta);
+            } finally {
+                if (shouldScissor) {
+                    graphics.disableScissor();
+                }
             }
         }
         

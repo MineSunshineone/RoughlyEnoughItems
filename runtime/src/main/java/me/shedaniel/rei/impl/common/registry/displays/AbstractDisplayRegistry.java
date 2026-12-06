@@ -36,7 +36,7 @@ import java.util.function.Supplier;
 
 public abstract class AbstractDisplayRegistry<P extends REIPlugin<?>, H extends DisplaysHolder> implements DisplayRegistryCommon<P>, DisplayConsumerImpl {
     private final Supplier<H> holderFactory;
-    private H holder;
+    private volatile H holder;
     private final List<DisplayFiller<?>> fillers = new ArrayList<>();
     
     protected AbstractDisplayRegistry(Supplier<H> holderFactory) {
@@ -51,8 +51,16 @@ public abstract class AbstractDisplayRegistry<P extends REIPlugin<?>, H extends 
     
     @Override
     public void startReload() {
-        this.holder = this.holderFactory.get();
+        this.holder = createHolder();
         this.fillers.clear();
+    }
+    
+    protected H createHolder() {
+        return this.holderFactory.get();
+    }
+    
+    protected void setHolder(H holder) {
+        this.holder = holder;
     }
     
     @Override

@@ -252,10 +252,29 @@ public class REIRuntimeImpl implements REIRuntime {
         return bounds;
     }
     
+    public void clearScreensOnQuit() {
+        Runnable clear = () -> {
+            this.previousContainerScreen = null;
+            this.previousScreen = null;
+            this.lastDisplayScreen.clear();
+        };
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.isSameThread()) {
+            clear.run();
+        } else {
+            minecraft.execute(clear);
+        }
+    }
+    
     @Override
     public void startReload() {
         getOverlay().ifPresent(ScreenOverlay::queueReloadOverlay);
-        lastDisplayScreen.clear();
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.isSameThread()) {
+            lastDisplayScreen.clear();
+        } else {
+            minecraft.execute(lastDisplayScreen::clear);
+        }
         /*if (!RenderSystem.isOnRenderThread()) {
             RenderSystem.recordRenderCall(CachedEntryListRender::refresh);
         } else {

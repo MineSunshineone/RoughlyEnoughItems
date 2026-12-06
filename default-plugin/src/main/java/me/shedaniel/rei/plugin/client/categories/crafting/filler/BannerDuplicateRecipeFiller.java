@@ -23,38 +23,60 @@
 
 package me.shedaniel.rei.plugin.client.categories.crafting.filler;
 
-import com.mojang.datafixers.util.Pair;
 import me.shedaniel.rei.api.common.display.Display;
+import me.shedaniel.rei.api.common.display.basic.BasicDisplay;
 import me.shedaniel.rei.api.common.entry.EntryIngredient;
 import me.shedaniel.rei.api.common.entry.EntryStack;
 import me.shedaniel.rei.api.common.util.EntryStacks;
 import me.shedaniel.rei.plugin.common.displays.crafting.DefaultCustomShapelessDisplay;
+import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.BannerDuplicateRecipe;
+import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.level.block.entity.BannerPattern;
+import net.minecraft.world.level.block.entity.BannerPatternLayers;
 
 import java.util.*;
 
 public class BannerDuplicateRecipeFiller implements CraftingRecipeFiller<BannerDuplicateRecipe> {
     @Override
     public Collection<Display> apply(RecipeHolder<BannerDuplicateRecipe> recipe) {
+        Optional<Registry<BannerPattern>> registry = BasicDisplay.registryAccess().lookup(Registries.BANNER_PATTERN);
+        if (registry.isEmpty()) return Collections.emptyList();
+        Holder<BannerPattern>[] allPatterns = registry.get().listElements().toArray(Holder[]::new);
+        if (allPatterns.length == 0) return Collections.emptyList();
+        
+        BannerDuplicateRecipe duplicateRecipe = recipe.value();
         List<Display> displays = new ArrayList<>();
-        Map<DyeColor, Pair<EntryIngredient.Builder, EntryStack<?>>> displayMap = new HashMap<>();
+        DyeColor[] colors = DyeColor.values();
+        Random random = new Random();
+        BannerPatternLayers probePattern = new BannerPatternLayers(List.of(new BannerPatternLayers.Layer(allPatterns[0], DyeColor.WHITE)));
         
-        for (Pair<DyeColor, ItemStack> pair : ShieldDecorationRecipeFiller.randomizeBanners()) {
-            Optional<Item> bannerOptional = BuiltInRegistries.ITEM.getOptional(Identifier.parse(pair.getFirst().getName() + "_banner"));
+        for (DyeColor color : colors) {
+            Optional<Item> bannerOptional = BuiltInRegistries.ITEM.getOptional(Identifier.parse(color.getName() + "_banner"));
             if (bannerOptional.isEmpty()) continue;
-            Pair<EntryIngredient.Builder, EntryStack<?>> builderPair = displayMap.computeIfAbsent(pair.getFirst(), color -> Pair.of(EntryIngredient.builder(), EntryStacks.of(bannerOptional.get())));
-            builderPair.getFirst().add(EntryStacks.of(pair.getSecond()));
-        }
-        
-        for (Pair<EntryIngredient.Builder, EntryStack<?>> pair : displayMap.values()) {
-            EntryIngredient inputsFirst = pair.getFirst().build();
-            EntryStack<?> inputsSecond = pair.getSecond();
+            Item bannerItem = bannerOptional.get();
+            ItemStack blankBanner = new ItemStack(bannerItem);
+            ItemStack probeBanner = new ItemStack(bannerItem);
+            probeBanner.set(DataComponents.BANNER_PATTERNS, probePattern);
+            if (!duplicateRecipe.matches(CraftingInput.of(2, 1, List.of(probeBanner, blankBanner)), null)) {
+                continue;
+            }
+            
+            EntryIngredient.Builder patternedBuilder = EntryIngredient.builder();
+            for (ItemStack banner : ShieldDecorationRecipeFiller.randomizeBannersForColor(bannerItem, colors, allPatterns, random)) {
+                patternedBuilder.add(EntryStacks.of(banner));
+            }
+            EntryIngredient inputsFirst = patternedBuilder.build();
+            EntryStack<?> inputsSecond = EntryStacks.of(bannerItem);
             EntryIngredient.unifyFocuses(inputsFirst);
             displays.add(new DefaultCustomShapelessDisplay(
                     List.of(inputsFirst, EntryIngredient.of(inputsSecond)),

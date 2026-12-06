@@ -66,7 +66,7 @@ public interface EntryComparator<T> {
     static EntryComparator<FluidStack> fluidComponents() {
         EntryComparator<DataComponentMap> componentHasher = component();
         return (context, stack) -> {
-            return 0L;
+            return componentHasher.hash(context, stack.getComponents());
         };
     }
     

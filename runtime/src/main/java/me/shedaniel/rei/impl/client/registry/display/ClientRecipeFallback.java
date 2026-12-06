@@ -23,25 +23,30 @@
 
 package me.shedaniel.rei.impl.client.registry.display;
 
-import me.shedaniel.rei.RoughlyEnoughItemsCoreClient;
+import me.shedaniel.rei.api.client.REIRuntime;
 import me.shedaniel.rei.api.client.config.ConfigObject;
 import me.shedaniel.rei.api.client.gui.config.ForceLocalRecipesMode;
+import me.shedaniel.rei.api.client.overlay.ScreenOverlay;
 import me.shedaniel.rei.api.client.registry.display.DisplayRegistry;
+import me.shedaniel.rei.impl.Internals;
 import me.shedaniel.rei.impl.common.InternalLogger;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import me.shedaniel.rei.impl.init.PlatformAdapter;
+import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
+import net.minecraft.core.HolderOwner;
+import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.core.WritableRegistry;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.RegistryDataLoader;
 import net.minecraft.server.packs.PackResources;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.resources.MultiPackResourceManager;
-import net.minecraft.server.packs.resources.PreparableReloadListener;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.tags.TagKey;
 import net.minecraft.tags.TagLoader;
 import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.item.crafting.RecipeManager;
@@ -50,11 +55,16 @@ import net.minecraft.world.item.crafting.display.RecipeDisplayId;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 /**
@@ -81,7 +91,7 @@ public final class ClientRecipeFallback {
      * Bumped whenever the player joins/leaves a world, so async loads or cached
      * results from a previous connection are discarded.
      */
-    private static volatile int generation = 0;
+    private static final AtomicInteger generation = new AtomicInteger(0);
     /** The connection the cached entries were loaded for. */
     @Nullable
     private static volatile ClientPacketListener loadedConnection = null;
@@ -89,7 +99,7 @@ public final class ClientRecipeFallback {
     @Nullable
     private static volatile List<RecipeDisplayEntry> cachedEntries = null;
     /** Whether an async load is currently in flight. */
-    private static volatile boolean loading = false;
+    private static final AtomicBoolean loading = new AtomicBoolean(false);
     /** Set once the server pushes its own REI display sync; disables AUTO fallback. */
     private static volatile boolean receivedServerDisplaySync = false;
 
@@ -116,10 +126,10 @@ public final class ClientRecipeFallback {
 
     /** Called when the player joins or leaves a world; invalidates all cached state. */
     public static void reset() {
-        generation++;
+        generation.incrementAndGet();
         loadedConnection = null;
         cachedEntries = null;
-        loading = false;
+        loading.set(false);
         receivedServerDisplaySync = false;
         serverProvidedIds.clear();
     }
@@ -173,8 +183,8 @@ public final class ClientRecipeFallback {
 
     /**
      * Injects the locally-loaded fallback displays into the registry during its reload.
-     * If the displays have not been loaded yet, kicks off an async load and requests a
-     * reload once it completes (so this method stays cheap and off the data-pack thread).
+     * If the displays have not been loaded yet, kicks off an async load and injects them
+     * via a registry job once it completes (so this method stays cheap and off the data-pack thread).
      */
     public static void injectInto(DisplayRegistryImpl registry) {
         if (!shouldInject()) {
@@ -185,7 +195,7 @@ public final class ClientRecipeFallback {
             ensureLoaded();
             return;
         }
-        registry.addFallbackRecipes(entries, Set.of());
+        registry.addFallbackRecipes(entries, Set.copyOf(serverProvidedIds));
     }
 
     @Nullable
@@ -200,10 +210,10 @@ public final class ClientRecipeFallback {
     /**
      * Ensures the local recipe set is (being) loaded for the current connection. Safe to call
      * repeatedly (e.g. from search); at most one load runs at a time. When the load finishes it
-     * triggers a plugin reload so {@link #injectInto} can add the displays.
+     * injects the loaded displays via a {@link DisplayRegistryImpl} job.
      */
     public static void ensureLoaded() {
-        if (loading || !shouldInject() || cachedEntriesForCurrentConnection() != null) {
+        if (!shouldInject() || cachedEntriesForCurrentConnection() != null) {
             return;
         }
         Minecraft mc = Minecraft.getInstance();
@@ -211,8 +221,10 @@ public final class ClientRecipeFallback {
         if (connection == null) {
             return;
         }
-        int gen = generation;
-        loading = true;
+        if (!loading.compareAndSet(false, true)) {
+            return;
+        }
+        int gen = generation.get();
         RegistryAccess registryAccess = connection.registryAccess();
         FeatureFlagSet enabledFeatures = connection.enabledFeatures();
         CompletableFuture.supplyAsync(() -> loadLocalRecipeDisplays(registryAccess, enabledFeatures))
@@ -221,16 +233,29 @@ public final class ClientRecipeFallback {
                         InternalLogger.getInstance().error("[Local Recipes] Failed to load recipes from client data packs", throwable);
                     }
                     Minecraft.getInstance().execute(() -> {
-                        loading = false;
                         // Discard if the world changed or the connection was replaced while loading.
-                        if (gen != generation || Minecraft.getInstance().getConnection() != connection) {
+                        if (gen != generation.get() || Minecraft.getInstance().getConnection() != connection) {
                             return;
                         }
-                        cachedEntries = entries != null ? entries : Collections.emptyList();
+                        loading.set(false);
+                        if (throwable != null || entries == null) {
+                            return;
+                        }
+                        cachedEntries = entries;
                         loadedConnection = connection;
                         if (shouldInject()) {
-                            InternalLogger.getInstance().info("[Local Recipes] Loaded %d local recipe displays; reloading to inject", cachedEntries.size());
-                            RoughlyEnoughItemsCoreClient.reloadPlugins(null, null);
+                            InternalLogger.getInstance().info("[Local Recipes] Loaded %d local recipe displays; injecting into registry", entries.size());
+                            DisplayRegistry registry = DisplayRegistry.getInstance();
+                            if (registry instanceof DisplayRegistryImpl impl) {
+                                impl.addJob(() -> {
+                                    if (gen != generation.get() || !shouldInject()) {
+                                        return;
+                                    }
+                                    impl.removeFallbackRecipes();
+                                    impl.addFallbackRecipes(entries, Set.copyOf(serverProvidedIds));
+                                    REIRuntime.getInstance().getOverlay().ifPresent(ScreenOverlay::queueReloadSearch);
+                                });
+                            }
                         }
                     });
                 });
@@ -247,34 +272,32 @@ public final class ClientRecipeFallback {
         // The SERVER_DATA pack stack the client could load locally: vanilla data plus every mod's
         // data pack. Gathering mod data packs is loader-specific, so it goes through the platform.
         List<PackResources> packs = PlatformAdapter.get().gatherClientDataPacks();
-
-        try (MultiPackResourceManager dataManager = new MultiPackResourceManager(PackType.SERVER_DATA, packs)) {
-            // Recipe ingredients reference tags from builtin registries (e.g. #minecraft:planks).
-            // Bind those from the loaded packs so tag ingredients resolve while parsing.
-            int tagCount = 0;
-            for (Registry<?> registry : BuiltInRegistries.REGISTRY) {
-                if (registry instanceof @SuppressWarnings({"unchecked", "rawtypes"})WritableRegistry writable) {
-                    try {
-                        TagLoader.loadTagsForRegistry(dataManager, writable);
-                        tagCount++;
-                    } catch (Exception e) {
-                        // Some registries have no tag directories; skip silently.
-                    }
+        MultiPackResourceManager dataManager;
+        try {
+            dataManager = new MultiPackResourceManager(PackType.SERVER_DATA, packs);
+        } catch (Throwable throwable) {
+            for (PackResources pack : packs) {
+                try {
+                    pack.close();
+                } catch (Throwable ignored) {
                 }
             }
-            InternalLogger.getInstance().debug("[Local Recipes] Loaded tags for %d builtin registries", tagCount);
+            throw throwable;
+        }
 
-            List<Registry.PendingTags<?>> pendingTags = TagLoader.loadTagsForExistingRegistries(dataManager, registryAccess);
-            for (Registry.PendingTags<?> pt : pendingTags) {
-                pt.apply();
-            }
+        try (dataManager) {
+            // Build read-only registry lookups backed by the live server-synced RegistryAccess,
+            // overlaying any missing local data-pack tags privately without mutating live registries
+            // (mutating live registries would wipe custom server tags and break packet decoding).
+            List<HolderLookup.RegistryLookup<?>> lookups = buildReadOnlyLookups(dataManager, registryAccess);
 
             // Parse the recipes directly. This produces a RecipeManager holding the same
             // RecipeDisplayEntry objects (with self-consistent RecipeDisplayIds) that a dedicated
             // server would send through the recipe book.
-            RegistryAccess.Frozen recipeRegistries = RegistryDataLoader.load(dataManager, registryAccess.listRegistries().toList(),
+            RegistryAccess.Frozen recipeRegistries = RegistryDataLoader.load(dataManager, lookups,
                     RegistryDataLoader.RELOADABLE_REGISTRIES.stream().filter(data -> data.key() == Registries.RECIPE).toList(), Runnable::run).join();
-            RecipeManager recipeManager = new RecipeManager(HolderLookup.Provider.create(Stream.concat(registryAccess.listRegistries(), recipeRegistries.listRegistries())));
+            RecipeManager recipeManager = new RecipeManager(HolderLookup.Provider.create(
+                    Stream.concat(lookups.stream().filter(lookup -> !lookup.key().equals(Registries.RECIPE)), recipeRegistries.listRegistries())));
             // The recipe-display index is built separately by finalizeRecipeLoading, exactly as
             // the server does before sending the recipe book.
             recipeManager.finalizeRecipeLoading(enabledFeatures);
@@ -284,5 +307,92 @@ public final class ClientRecipeFallback {
         }
         InternalLogger.getInstance().info("[Local Recipes] Built %d local recipe displays", entries.size());
         return entries;
+    }
+
+    static List<HolderLookup.RegistryLookup<?>> buildReadOnlyLookups(ResourceManager dataManager, RegistryAccess registryAccess) {
+        Set<String> presentTagDirs = new HashSet<>();
+        for (Identifier id : dataManager.listResources("tags", path -> path.getPath().endsWith(".json")).keySet()) {
+            String path = id.getPath();
+            int slash = path.lastIndexOf('/');
+            while (slash > "tags".length()) {
+                presentTagDirs.add(path.substring(0, slash));
+                slash = path.lastIndexOf('/', slash - 1);
+            }
+        }
+        List<HolderLookup.RegistryLookup<?>> lookups = new ArrayList<>();
+        Internals.setTagCaptureSuppressed(true);
+        try {
+            registryAccess.registries().forEach(entry -> {
+                Registry<?> registry = entry.value();
+                if (!presentTagDirs.contains(Registries.tagsDirPath(registry.key()))) {
+                    lookups.add(registry);
+                } else {
+                    lookups.add(withFallbackTags(dataManager, registry));
+                }
+            });
+        } finally {
+            Internals.setTagCaptureSuppressed(false);
+        }
+        return lookups;
+    }
+
+    private static <T> HolderLookup.RegistryLookup<T> withFallbackTags(ResourceManager dataManager, Registry<T> registry) {
+        Map<TagKey<T>, List<Holder<T>>> loadedTags;
+        try {
+            loadedTags = TagLoader.loadTagsForRegistry(dataManager, registry.key(), (id, required) -> registry.get(id));
+        } catch (Exception e) {
+            return registry;
+        }
+        if (loadedTags.isEmpty()) {
+            return registry;
+        }
+        Map<TagKey<T>, HolderSet.Named<T>> fallbackTags = new HashMap<>();
+        for (Map.Entry<TagKey<T>, List<Holder<T>>> entry : loadedTags.entrySet()) {
+            Optional<HolderSet.Named<T>> existing = registry.get(entry.getKey());
+            if (existing.isEmpty() || !existing.get().isBound()) {
+                fallbackTags.put(entry.getKey(), new LocalNamedHolderSet<>(registry, entry.getKey(), entry.getValue()));
+            }
+        }
+        if (fallbackTags.isEmpty()) {
+            return registry;
+        }
+        return new HolderLookup.RegistryLookup.Delegate<>() {
+            @Override
+            public HolderLookup.RegistryLookup<T> parent() {
+                return registry;
+            }
+
+            @Override
+            public Optional<HolderSet.Named<T>> get(TagKey<T> id) {
+                Optional<HolderSet.Named<T>> existing = parent().get(id);
+                if (existing.isPresent() && existing.get().isBound()) {
+                    return existing;
+                }
+                return Optional.ofNullable(fallbackTags.get(id));
+            }
+
+            @Override
+            public Stream<HolderSet.Named<T>> listTags() {
+                return Stream.concat(
+                        parent().listTags().filter(set -> set.isBound() && !fallbackTags.containsKey(set.key())),
+                        fallbackTags.values().stream()
+                );
+            }
+        };
+    }
+
+    private static final class LocalNamedHolderSet<T> extends HolderSet.Named<T> {
+        private final Set<Holder<T>> holderSet;
+
+        private LocalNamedHolderSet(HolderOwner<T> owner, TagKey<T> key, List<Holder<T>> contents) {
+            super(owner, key);
+            bind(contents);
+            this.holderSet = Set.copyOf(contents);
+        }
+
+        @Override
+        public boolean contains(Holder<T> holder) {
+            return this.holderSet.contains(holder);
+        }
     }
 }

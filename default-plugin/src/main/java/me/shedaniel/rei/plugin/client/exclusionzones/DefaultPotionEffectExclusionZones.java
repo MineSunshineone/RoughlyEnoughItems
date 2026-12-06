@@ -23,7 +23,6 @@
 
 package me.shedaniel.rei.plugin.client.exclusionzones;
 
-import com.google.common.collect.Ordering;
 import me.shedaniel.math.Rectangle;
 import me.shedaniel.rei.api.client.config.ConfigObject;
 import me.shedaniel.rei.api.client.registry.screen.ExclusionZonesProvider;
@@ -62,15 +61,17 @@ public class DefaultPotionEffectExclusionZones<T extends AbstractContainerScreen
             x = screen.leftPos - (fullWidth ? 124 : 36);
         }
         
-        if (activePotionEffects.isEmpty())
+        int count = activePotionEffects.size();
+        if (count == 0)
             return Collections.emptyList();
-        List<Rectangle> zones = new ArrayList<>();
+        List<Rectangle> zones = new ArrayList<>(count);
         int y = screen.topPos;
         int height = 33;
-        if (activePotionEffects.size() > 5)
-            height = 132 / (activePotionEffects.size() - 1);
-        for (MobEffectInstance instance : Ordering.natural().sortedCopy(activePotionEffects)) {
-            zones.add(new Rectangle(x, y, fullWidth ? 120 : 32, 32));
+        if (count > 5)
+            height = 132 / (count - 1);
+        int width = fullWidth ? 120 : 32;
+        for (int i = 0; i < count; i++) {
+            zones.add(new Rectangle(x, y, width, 32));
             y += height;
         }
         return zones;

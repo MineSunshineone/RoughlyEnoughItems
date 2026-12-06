@@ -25,6 +25,7 @@ package me.shedaniel.rei.impl.common.display;
 
 import com.google.common.collect.BiMap;
 import com.google.common.collect.HashBiMap;
+import com.google.common.collect.ImmutableBiMap;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import io.netty.buffer.ByteBuf;
@@ -33,6 +34,7 @@ import me.shedaniel.rei.api.common.display.DisplaySerializer;
 import me.shedaniel.rei.api.common.display.DisplaySerializerRegistry;
 import me.shedaniel.rei.api.common.plugins.REICommonPlugin;
 import me.shedaniel.rei.api.common.registry.ReloadStage;
+import me.shedaniel.rei.api.common.registry.Reloadable;
 import me.shedaniel.rei.impl.common.InternalLogger;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
@@ -43,7 +45,9 @@ import org.jetbrains.annotations.Nullable;
 import java.util.Optional;
 
 public class DisplaySerializerRegistryImpl implements DisplaySerializerRegistry {
-    private final BiMap<Identifier, DisplaySerializer<?>> serializers = HashBiMap.create();
+    private volatile ImmutableBiMap<Identifier, DisplaySerializer<?>> serializers = ImmutableBiMap.of();
+    @Nullable
+    private BiMap<Identifier, DisplaySerializer<?>> staging = null;
     
     @Override
     public ReloadStage getStage() {
@@ -52,13 +56,40 @@ public class DisplaySerializerRegistryImpl implements DisplaySerializerRegistry 
     
     @Override
     public void startReload() {
-        this.serializers.clear();
+        this.staging = HashBiMap.create();
+    }
+    
+    private void commitStaging() {
+        BiMap<Identifier, DisplaySerializer<?>> staged = this.staging;
+        if (staged != null) {
+            this.serializers = ImmutableBiMap.copyOf(staged);
+            this.staging = null;
+        }
+    }
+    
+    @Override
+    public void afterReloadable(ReloadStage stage, Reloadable<REICommonPlugin> other) {
+        if (other == this) {
+            commitStaging();
+        }
+    }
+    
+    @Override
+    public void endReload() {
+        commitStaging();
     }
     
     @Override
     public <D extends Display> void register(Identifier id, DisplaySerializer<D> serializer) {
         InternalLogger.getInstance().debug("Added display serializer [%s] %s", id, serializer);
-        this.serializers.put(id, serializer);
+        BiMap<Identifier, DisplaySerializer<?>> staged = this.staging;
+        if (staged != null) {
+            staged.put(id, serializer);
+        } else {
+            BiMap<Identifier, DisplaySerializer<?>> copy = HashBiMap.create(this.serializers);
+            copy.put(id, serializer);
+            this.serializers = ImmutableBiMap.copyOf(copy);
+        }
     }
     
     @Override

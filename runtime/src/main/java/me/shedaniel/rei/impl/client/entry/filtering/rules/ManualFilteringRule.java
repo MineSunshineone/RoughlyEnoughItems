@@ -24,8 +24,11 @@
 package me.shedaniel.rei.impl.client.entry.filtering.rules;
 
 import com.google.common.collect.Lists;
+import it.unimi.dsi.fastutil.longs.LongCollection;
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import me.shedaniel.rei.api.client.config.ConfigObject;
 import me.shedaniel.rei.api.client.config.entry.EntryStackProvider;
 import me.shedaniel.rei.api.client.entry.filtering.*;
@@ -34,6 +37,7 @@ import me.shedaniel.rei.api.common.util.CollectionUtils;
 import me.shedaniel.rei.api.common.util.EntryStacks;
 import me.shedaniel.rei.impl.client.util.ThreadCreator;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.*;
@@ -49,10 +53,14 @@ public class ManualFilteringRule implements FilteringRule<LongSet> {
     
     @Override
     public LongSet prepareCache(boolean async) {
+        List<EntryStackProvider<?>> providers = ConfigObject.getInstance().getFilteredStackProviders();
+        if (providers == null || providers.isEmpty()) {
+            return LongSets.emptySet();
+        }
         if (async) {
             LongSet all = new LongOpenHashSet();
             List<CompletableFuture<LongSet>> completableFutures = Lists.newArrayList();
-            for (Iterable<EntryStackProvider<?>> partitionStacks : CollectionUtils.partition(ConfigObject.getInstance().getFilteredStackProviders(), 100)) {
+            for (Iterable<EntryStackProvider<?>> partitionStacks : CollectionUtils.partition(providers, 100)) {
                 completableFutures.add(CompletableFuture.supplyAsync(() -> {
                     LongSet output = new LongOpenHashSet();
                     for (EntryStackProvider<?> provider : partitionStacks) {
@@ -76,19 +84,37 @@ public class ManualFilteringRule implements FilteringRule<LongSet> {
             }
             return all;
         } else {
-            return ConfigObject.getInstance().getFilteredStackProviders().stream().filter(EntryStackProvider::isValid).map(provider -> EntryStacks.hashExact(provider.provide())).collect(Collectors.toCollection(LongOpenHashSet::new));
+            return providers.stream().filter(EntryStackProvider::isValid).map(provider -> EntryStacks.hashExact(provider.provide())).collect(Collectors.toCollection(LongOpenHashSet::new));
         }
     }
     
     @Override
     public FilteringResult processFilteredStacks(FilteringContext context, FilteringResultFactory resultFactory, LongSet cache, boolean async) {
         FilteringResult result = resultFactory.create();
-        processList(context.getShownStacks(), result, async, cache);
-        processList(context.getUnsetStacks(), result, async, cache);
+        if (cache == null || cache.isEmpty()) {
+            return result;
+        }
+        processList(context.getShownStacks(), context.getShownExactHashes(), result, cache);
+        processList(context.getUnsetStacks(), context.getUnsetExactHashes(), result, cache);
         return result;
     }
     
-    private void processList(Collection<EntryStack<?>> stacks, FilteringResult result, boolean async, LongSet filteredStacks) {
-        result.hide((async ? stacks.parallelStream() : stacks.stream()).filter(stack -> filteredStacks.contains(EntryStacks.hashExact(stack))).collect(Collectors.toList()));
+    private void processList(Collection<EntryStack<?>> stacks, LongCollection hashes, FilteringResult result, LongSet filteredStacks) {
+        if (stacks.isEmpty() || filteredStacks.isEmpty()) {
+            return;
+        }
+        List<EntryStack<?>> hidden = null;
+        LongIterator iterator = hashes.iterator();
+        for (EntryStack<?> stack : stacks) {
+            if (filteredStacks.contains(iterator.nextLong())) {
+                if (hidden == null) {
+                    hidden = new ArrayList<>();
+                }
+                hidden.add(stack);
+            }
+        }
+        if (hidden != null) {
+            result.hide(hidden);
+        }
     }
 }

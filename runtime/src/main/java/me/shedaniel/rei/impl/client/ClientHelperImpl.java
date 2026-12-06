@@ -70,6 +70,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -85,11 +86,11 @@ public class ClientHelperImpl implements ClientHelper {
         }
         return false;
     };
-    private final Map<String, String> modNameCache = new HashMap<String, String>() {{
-        put("minecraft", "Minecraft");
-        put("c", "Global");
-        put("global", "Global");
-    }};
+    private final Map<String, String> modNameCache = new ConcurrentHashMap<>(Map.of(
+            "minecraft", "Minecraft",
+            "c", "Global",
+            "global", "Global"
+    ));
     
     /**
      * @return the instance of {@link ClientHelperImpl}
@@ -101,20 +102,23 @@ public class ClientHelperImpl implements ClientHelper {
     }
     
     public boolean hasPermissionToUsePackets() {
-        try {
-            Minecraft.getInstance().getConnection().getSuggestionsProvider().permissions().hasPermission(new Permission.HasCommandLevel(PermissionLevel.ALL));
-            return hasOperatorPermission() && canUsePackets();
-        } catch (NullPointerException e) {
-            return true;
+        var connection = Minecraft.getInstance().getConnection();
+        if (connection == null) {
+            return false;
         }
+        return hasOperatorPermission() && canUsePackets();
     }
     
     public boolean hasOperatorPermission() {
-        try {
-            return Minecraft.getInstance().getConnection().getSuggestionsProvider().permissions().hasPermission(new Permission.HasCommandLevel(PermissionLevel.byId(1)));
-        } catch (NullPointerException e) {
-            return true;
+        var connection = Minecraft.getInstance().getConnection();
+        if (connection == null) {
+            return false;
         }
+        var suggestionsProvider = connection.getSuggestionsProvider();
+        if (suggestionsProvider == null) {
+            return false;
+        }
+        return suggestionsProvider.permissions().hasPermission(new Permission.HasCommandLevel(PermissionLevel.GAMEMASTERS));
     }
     
     public boolean canUsePackets() {
@@ -126,7 +130,8 @@ public class ClientHelperImpl implements ClientHelper {
     }
     
     public boolean canDeleteItems() {
-        return hasPermissionToUsePackets() || Minecraft.getInstance().player.hasInfiniteMaterials();
+        var player = Minecraft.getInstance().player;
+        return hasPermissionToUsePackets() || (player != null && player.hasInfiniteMaterials());
     }
     
     @Override
@@ -181,13 +186,17 @@ public class ClientHelperImpl implements ClientHelper {
     
     @Override
     public void sendDeletePacket() {
-        if (Minecraft.getInstance().gui.screen() instanceof CreativeModeInventoryScreen inventoryScreen) {
-            Minecraft.getInstance().player.containerMenu.setCarried(ItemStack.EMPTY);
+        var minecraft = Minecraft.getInstance();
+        var player = minecraft.player;
+        if (player == null) return;
+        if (minecraft.gui.screen() instanceof CreativeModeInventoryScreen inventoryScreen) {
+            player.containerMenu.setCarried(ItemStack.EMPTY);
             inventoryScreen.isQuickCrafting = false;
             return;
         }
+        if (!canUsePackets()) return;
         NetworkManager.sendToServer(new REIPackets.DeleteItems());
-        if (Minecraft.getInstance().gui.screen() instanceof AbstractContainerScreen<?> containerScreen) {
+        if (minecraft.gui.screen() instanceof AbstractContainerScreen<?> containerScreen) {
             containerScreen.isQuickCrafting = false;
         }
     }
@@ -228,10 +237,10 @@ public class ClientHelperImpl implements ClientHelper {
                 return false;
             }
             String tagMessage = /* TODO 24w09a: cheatedStack.copy().getTag() != null && !cheatedStack.copy().getTag().isEmpty() ? cheatedStack.copy().getTag().getAsString() :*/ "";
-            String og = cheatedStack.getCount() == 1 ? ConfigObject.getInstance().getGiveCommand().replaceAll(" \\{count}", "") : ConfigObject.getInstance().getGiveCommand();
-            String madeUpCommand = og.replaceAll("\\{player_name}", Minecraft.getInstance().player.getScoreboardName()).replaceAll("\\{item_name}", identifier.getPath()).replaceAll("\\{item_identifier}", identifier.toString()).replaceAll("\\{nbt}", tagMessage).replaceAll("\\{count}", String.valueOf(cheatedStack.getCount()));
+            String og = cheatedStack.getCount() == 1 ? ConfigObject.getInstance().getGiveCommand().replace(" {count}", "") : ConfigObject.getInstance().getGiveCommand();
+            String madeUpCommand = og.replace("{player_name}", Minecraft.getInstance().player.getScoreboardName()).replace("{item_name}", identifier.getPath()).replace("{item_identifier}", identifier.toString()).replace("{nbt}", tagMessage).replace("{count}", String.valueOf(cheatedStack.getCount()));
             if (madeUpCommand.length() > 256) {
-                madeUpCommand = og.replaceAll("\\{player_name}", Minecraft.getInstance().player.getScoreboardName()).replaceAll("\\{item_name}", identifier.getPath()).replaceAll("\\{item_identifier}", identifier.toString()).replaceAll("\\{nbt}", "").replaceAll("\\{count}", String.valueOf(cheatedStack.getCount()));
+                madeUpCommand = og.replace("{player_name}", Minecraft.getInstance().player.getScoreboardName()).replace("{item_name}", identifier.getPath()).replace("{item_identifier}", identifier.toString()).replace("{nbt}", "").replace("{count}", String.valueOf(cheatedStack.getCount()));
                 Minecraft.getInstance().player.sendSystemMessage(Component.translatable("text.rei.too_long_nbt"));
             }
             Minecraft.getInstance().player.connection.sendCommand(StringUtils.removeStart(madeUpCommand, "/"));
@@ -241,22 +250,25 @@ public class ClientHelperImpl implements ClientHelper {
     
     @Override
     public boolean tryCheatingEntryTo(EntryStack<?> e, int hotbarSlotId) {
+        if (hotbarSlotId < 0 || hotbarSlotId >= 9)
+            return false;
         if (e.getType() != VanillaEntryTypes.ITEM)
             return false;
         EntryStack<ItemStack> entry = (EntryStack<ItemStack>) e;
-        if (Minecraft.getInstance().player == null) return false;
-        if (Minecraft.getInstance().player.getInventory() == null) return false;
+        var player = Minecraft.getInstance().player;
+        if (player == null) return false;
+        if (player.getInventory() == null) return false;
         if (Minecraft.getInstance().gameMode != null && Minecraft.getInstance().gui.screen() instanceof CreativeModeInventoryScreen) {
-            AbstractContainerMenu menu = Minecraft.getInstance().player.containerMenu;
+            AbstractContainerMenu menu = player.containerMenu;
             EntryStack<ItemStack> stack = entry.copy();
             if (menu.getCarried().isEmpty()) {
-                Minecraft.getInstance().player.getInventory().setItem(hotbarSlotId, stack.getValue().copy());
-                Minecraft.getInstance().player.inventoryMenu.broadcastChanges();
+                player.getInventory().setItem(hotbarSlotId, stack.getValue().copy());
+                player.inventoryMenu.broadcastChanges();
                 return true;
             }
         }
         if (ClientHelperImpl.getInstance().canUseHotbarPackets()) {
-            AbstractContainerMenu menu = Minecraft.getInstance().player.containerMenu;
+            AbstractContainerMenu menu = player.containerMenu;
             EntryStack<ItemStack> stack = entry.copy();
             if (!menu.getCarried().isEmpty()) {
                 return false;
@@ -272,6 +284,10 @@ public class ClientHelperImpl implements ClientHelper {
     
     @ApiStatus.Internal
     public Long2LongMap _getInventoryItemsTypes() {
+        var player = Minecraft.getInstance().player;
+        if (player == null) {
+            return Long2LongMaps.EMPTY_MAP;
+        }
         EntryDefinition<ItemStack> definition;
         try {
             definition = VanillaEntryTypes.ITEM.getDefinition();
@@ -279,7 +295,7 @@ public class ClientHelperImpl implements ClientHelper {
             return Long2LongMaps.EMPTY_MAP;
         }
         Long2LongOpenHashMap map = new Long2LongOpenHashMap();
-        for (ItemStack stack : Minecraft.getInstance().player.getInventory().getNonEquipmentItems()) {
+        for (ItemStack stack : player.getInventory().getNonEquipmentItems()) {
             long hash = definition.hash(null, stack, ComparisonContext.FUZZY);
             long newCount = map.getOrDefault(hash, 0) + Math.max(0, stack.getCount());
             map.put(hash, newCount);
@@ -289,6 +305,10 @@ public class ClientHelperImpl implements ClientHelper {
     
     @ApiStatus.Internal
     public Long2LongMap _getContainerItemsTypes() {
+        var player = Minecraft.getInstance().player;
+        if (player == null) {
+            return Long2LongMaps.EMPTY_MAP;
+        }
         EntryDefinition<ItemStack> definition;
         try {
             definition = VanillaEntryTypes.ITEM.getDefinition();
@@ -296,7 +316,7 @@ public class ClientHelperImpl implements ClientHelper {
             return Long2LongMaps.EMPTY_MAP;
         }
         Long2LongOpenHashMap map = new Long2LongOpenHashMap();
-        AbstractContainerMenu menu = Minecraft.getInstance().player.containerMenu;
+        AbstractContainerMenu menu = player.containerMenu;
         if (menu != null) {
             for (Slot slot : menu.slots) {
                 ItemStack stack = slot.getItem();
@@ -353,7 +373,7 @@ public class ClientHelperImpl implements ClientHelper {
         if (Minecraft.getInstance().gui.screen() instanceof DisplayScreen displayScreen) {
             REIRuntimeImpl.getInstance().storeDisplayScreen(displayScreen);
         }
-        Minecraft.getInstance().setScreenAndShow(screen);
+        Minecraft.getInstance().gui.setScreen(screen);
         return true;
     }
     

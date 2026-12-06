@@ -60,6 +60,22 @@ public class FilteringContextImpl implements FilteringContext {
                 : CollectionUtils.map(allStacks, HashedEntryStackWrapper::new));
     }
     
+    public static FilteringContextImpl fromWrappers(boolean async, Collection<HashedEntryStackWrapper> wrappers) {
+        Map<FilteringContextType, Set<HashedEntryStackWrapper>> stacks = Maps.newHashMap();
+        for (FilteringContextType type : FilteringContextType.values()) {
+            stacks.put(type, Sets.newHashSet());
+        }
+        Set<HashedEntryStackWrapper> defaultSet = Sets.newHashSetWithExpectedSize(wrappers.size());
+        defaultSet.addAll(wrappers);
+        stacks.put(FilteringContextType.DEFAULT, defaultSet);
+        return new FilteringContextImpl(async, stacks);
+    }
+    
+    private FilteringContextImpl(boolean async, Map<FilteringContextType, Set<HashedEntryStackWrapper>> stacks) {
+        this.async = async;
+        this.stacks = stacks;
+    }
+    
     public FilteringContextImpl(Map<FilteringContextType, Set<HashedEntryStackWrapper>> stacks) {
         this.async = false;
         this.stacks = stacks;
@@ -144,20 +160,23 @@ public class FilteringContextImpl implements FilteringContext {
     public void handleResult(FilteringResultImpl result) {
         Collection<HashedEntryStackWrapper> hiddenStacks = result.hiddenStacks;
         Collection<HashedEntryStackWrapper> shownStacks = result.shownStacks;
+        if (hiddenStacks.isEmpty() && shownStacks.isEmpty()) {
+            return;
+        }
         
         if (async) {
             List<CompletableFuture<Void>> completableFutures = Lists.newArrayList();
             completableFutures.add(CompletableFuture.runAsync(() -> {
-                this.stacks.get(FilteringContextType.DEFAULT).removeAll(hiddenStacks);
-                this.stacks.get(FilteringContextType.DEFAULT).removeAll(shownStacks);
+                if (!hiddenStacks.isEmpty()) this.stacks.get(FilteringContextType.DEFAULT).removeAll(hiddenStacks);
+                if (!shownStacks.isEmpty()) this.stacks.get(FilteringContextType.DEFAULT).removeAll(shownStacks);
             }));
             completableFutures.add(CompletableFuture.runAsync(() -> {
-                this.stacks.get(FilteringContextType.SHOWN).removeAll(hiddenStacks);
-                this.stacks.get(FilteringContextType.SHOWN).addAll(shownStacks);
+                if (!hiddenStacks.isEmpty()) this.stacks.get(FilteringContextType.SHOWN).removeAll(hiddenStacks);
+                if (!shownStacks.isEmpty()) this.stacks.get(FilteringContextType.SHOWN).addAll(shownStacks);
             }));
             completableFutures.add(CompletableFuture.runAsync(() -> {
-                this.stacks.get(FilteringContextType.HIDDEN).addAll(hiddenStacks);
-                this.stacks.get(FilteringContextType.HIDDEN).removeAll(shownStacks);
+                if (!hiddenStacks.isEmpty()) this.stacks.get(FilteringContextType.HIDDEN).addAll(hiddenStacks);
+                if (!shownStacks.isEmpty()) this.stacks.get(FilteringContextType.HIDDEN).removeAll(shownStacks);
             }));
             try {
                 CompletableFuture.allOf(completableFutures.toArray(new CompletableFuture[0])).get(5, TimeUnit.MINUTES);
@@ -165,12 +184,16 @@ public class FilteringContextImpl implements FilteringContext {
                 e.printStackTrace();
             }
         } else {
-            this.stacks.get(FilteringContextType.DEFAULT).removeAll(hiddenStacks);
-            this.stacks.get(FilteringContextType.DEFAULT).removeAll(shownStacks);
-            this.stacks.get(FilteringContextType.SHOWN).removeAll(hiddenStacks);
-            this.stacks.get(FilteringContextType.SHOWN).addAll(shownStacks);
-            this.stacks.get(FilteringContextType.HIDDEN).addAll(hiddenStacks);
-            this.stacks.get(FilteringContextType.HIDDEN).removeAll(shownStacks);
+            if (!hiddenStacks.isEmpty()) {
+                this.stacks.get(FilteringContextType.DEFAULT).removeAll(hiddenStacks);
+                this.stacks.get(FilteringContextType.SHOWN).removeAll(hiddenStacks);
+                this.stacks.get(FilteringContextType.HIDDEN).addAll(hiddenStacks);
+            }
+            if (!shownStacks.isEmpty()) {
+                this.stacks.get(FilteringContextType.DEFAULT).removeAll(shownStacks);
+                this.stacks.get(FilteringContextType.SHOWN).addAll(shownStacks);
+                this.stacks.get(FilteringContextType.HIDDEN).removeAll(shownStacks);
+            }
         }
     }
 }

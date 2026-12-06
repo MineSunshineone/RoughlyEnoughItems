@@ -81,12 +81,18 @@ public class NewInputSlotCrafter<T extends AbstractContainerMenu, C extends Cont
                 throw new IllegalStateException("Slot " + slot + " is not modifiable!");
             }
             if (!stackToReturn.isEmpty()) {
-                for (; !(stackToReturn = slot.getItemStack()).isEmpty(); slot.takeStack(1)) {
+                while (!(stackToReturn = slot.getItemStack()).isEmpty()) {
+                    int previousCount = stackToReturn.getCount();
                     ItemStack stackToInsert = stackToReturn.copy();
                     stackToInsert.setCount(1);
                     
                     if (!getDumpHandler().test(stackToInsert)) {
                         throw new IllegalStateException("rei.rei.no.slot.in.inv");
+                    }
+                    slot.takeStack(1);
+                    ItemStack remaining = slot.getItemStack();
+                    if (!remaining.isEmpty() && remaining.getCount() >= previousCount) {
+                        throw new IllegalStateException("Slot " + slot + " did not decrease when taking item!");
                     }
                 }
             }

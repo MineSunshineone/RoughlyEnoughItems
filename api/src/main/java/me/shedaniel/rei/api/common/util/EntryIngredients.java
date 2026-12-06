@@ -132,7 +132,10 @@ public final class EntryIngredients {
     
     public static <T> EntryIngredient from(Iterable<T> stacks, int size, Function<T, ? extends EntryStack<?>> function) {
         if (size == 0) return EntryIngredient.empty();
-        if (size == 1) return EntryIngredient.of(function.apply(stacks.iterator().next()));
+        if (size == 1) {
+            EntryStack<?> stack = function.apply(stacks.iterator().next());
+            return stack.isEmpty() ? EntryIngredient.empty() : EntryIngredient.of(stack);
+        }
         EntryIngredient.Builder result = EntryIngredient.builder(size);
         for (T t : stacks) {
             EntryStack<?> stack = function.apply(t);
@@ -180,9 +183,10 @@ public final class EntryIngredients {
     }
     
     public static <S, T> EntryIngredient ofTag(HolderGetter.Provider provider, TagKey<S> tagKey, Function<Holder<S>, EntryStack<T>> mapper) {
-        HolderGetter<S> getter = provider.lookupOrThrow(tagKey.registry());
+        HolderGetter<S> getter = provider.lookup(tagKey.registry()).orElse(null);
+        if (getter == null) return EntryIngredient.empty();
         HolderSet.Named<S> holders = getter.get(tagKey).orElse(null);
-        if (holders == null) return EntryIngredient.empty();
+        if (holders == null || !holders.isBound()) return EntryIngredient.empty();
         return EntryIngredients.from(holders, holders.size(), mapper);
     }
     
@@ -212,11 +216,23 @@ public final class EntryIngredients {
     }
     
     public static EntryIngredient ofItemsHolderSet(HolderSet<Item> stacks) {
-        return stacks.unwrap().map(EntryIngredients::ofItemTag, holders -> from(holders, EntryStacks::ofItemHolder));
+        return stacks.unwrap().map(tag -> {
+            EntryIngredient ingredient = ofItemTag(tag);
+            if (ingredient.isEmpty() && stacks.isBound()) {
+                return from(stacks, stacks.size(), EntryStacks::ofItemHolder);
+            }
+            return ingredient;
+        }, holders -> from(holders, EntryStacks::ofItemHolder));
     }
     
     public static EntryIngredient ofFluidHolderSet(HolderSet<Fluid> stacks) {
-        return stacks.unwrap().map(EntryIngredients::ofFluidTag, holders -> from(holders, EntryStacks::ofFluidHolder));
+        return stacks.unwrap().map(tag -> {
+            EntryIngredient ingredient = ofFluidTag(tag);
+            if (ingredient.isEmpty() && stacks.isBound()) {
+                return from(stacks, stacks.size(), EntryStacks::ofFluidHolder);
+            }
+            return ingredient;
+        }, holders -> from(holders, EntryStacks::ofFluidHolder));
     }
     
     public static EntryIngredient ofSlotDisplay(SlotDisplay slot) {

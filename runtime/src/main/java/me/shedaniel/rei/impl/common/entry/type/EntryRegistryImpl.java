@@ -52,10 +52,10 @@ import java.util.stream.Stream;
 @Environment(EnvType.CLIENT)
 public class EntryRegistryImpl implements EntryRegistry {
     public List<EntryRegistryListener> listeners = Lists.newCopyOnWriteArrayList();
-    private final EntryRegistryList registryList = new EntryRegistryListImpl();
-    private FilteredEntryList filteredList;
+    private volatile EntryRegistryList registryList = new EntryRegistryListImpl();
+    private volatile FilteredEntryList filteredList;
     private LongSet entriesHash;
-    private boolean reloading;
+    private volatile boolean reloading;
     
     public EntryRegistryImpl() {
         this.entriesHash = new LongOpenHashSet();
@@ -78,11 +78,24 @@ public class EntryRegistryImpl implements EntryRegistry {
     @Override
     public void startReload() {
         this.listeners.clear();
-        this.registryList.collectHN().clear();
+        EntryRegistryList freshList = new EntryRegistryListImpl();
+        this.registryList = freshList;
         this.entriesHash = new LongOpenHashSet();
-        this.filteredList = new PreFilteredEntryList(this, this.registryList);
-        this.listeners.add(filteredList);
+        FilteredEntryList freshFiltered = new PreFilteredEntryList(this, freshList);
+        this.filteredList = freshFiltered;
+        this.listeners.add(freshFiltered);
         this.reloading = true;
+    }
+    
+    public void clearOnQuit() {
+        this.listeners.clear();
+        EntryRegistryList freshList = new EntryRegistryListImpl();
+        this.registryList = freshList;
+        this.entriesHash = new LongOpenHashSet();
+        FilteredEntryList freshFiltered = new PreFilteredEntryList(this, freshList);
+        this.filteredList = freshFiltered;
+        this.listeners.add(freshFiltered);
+        this.reloading = false;
     }
     
     @Override
@@ -164,7 +177,11 @@ public class EntryRegistryImpl implements EntryRegistry {
         if (this.entriesHash.add(hashExact)) {
             if (afterEntry != null) {
                 int index = registryList.lastIndexOf(afterEntry);
-                registryList.add(index, stack, hashExact);
+                if (index != -1) {
+                    registryList.add(index, stack, hashExact);
+                } else {
+                    registryList.add(stack, hashExact);
+                }
             } else registryList.add(stack, hashExact);
             
             for (EntryRegistryListener listener : listeners) {

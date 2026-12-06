@@ -23,11 +23,6 @@
 
 package me.shedaniel.rei.impl.client.gui.widget;
 
-import com.google.common.collect.AbstractIterator;
-import com.google.common.collect.Iterators;
-import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
-import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
-import me.shedaniel.rei.api.common.util.CollectionUtils;
 import me.shedaniel.rei.impl.client.util.CrashReportUtils;
 import net.minecraft.CrashReport;
 import me.shedaniel.rei.api.client.gui.compat.GuiGraphics;
@@ -41,7 +36,6 @@ import java.util.Iterator;
 import java.util.List;
 
 public class EntryRendererManager<T extends EntryWidget> implements Iterable<T> {
-    private final Int2ObjectMap<List<Object>> grouping = new Int2ObjectOpenHashMap<>();
     private final List<T> toRender = new ArrayList<>();
     
     public EntryRendererManager() {
@@ -89,23 +83,13 @@ public class EntryRendererManager<T extends EntryWidget> implements Iterable<T> 
         }
     }
     
+    public void clear() {
+        toRender.clear();
+    }
+    
     @NotNull
     @Override
     public Iterator<T> iterator() {
-        return Iterators.concat(toRender.iterator(), Iterators.concat(
-                CollectionUtils.<List<Object>, Iterator<T>>map(grouping.values(), entries -> new AbstractIterator<>() {
-                    public int i = 0;
-                    
-                    @Override
-                    protected T computeNext() {
-                        if (i >= entries.size()) {
-                            return endOfData();
-                        }
-                        T widget = (T) entries.get(i);
-                        i += 2;
-                        return widget;
-                    }
-                }).iterator()
-        ));
+        return toRender.iterator();
     }
 }

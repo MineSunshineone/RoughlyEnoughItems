@@ -56,7 +56,7 @@ public abstract class DisplayedEntryWidget extends EntryWidget {
     
     @Override
     public void queueTooltip(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-        if (ClientHelper.getInstance().isCheating() && !(Minecraft.getInstance().gui.screen() instanceof DisplayScreen) && !minecraft.player.containerMenu.getCarried().isEmpty()) {
+        if (ClientHelper.getInstance().isCheating() && !(Minecraft.getInstance().gui.screen() instanceof DisplayScreen) && minecraft.player != null && minecraft.player.containerMenu != null && !minecraft.player.containerMenu.getCarried().isEmpty()) {
             return;
         }
         super.queueTooltip(graphics, mouseX, mouseY, delta);

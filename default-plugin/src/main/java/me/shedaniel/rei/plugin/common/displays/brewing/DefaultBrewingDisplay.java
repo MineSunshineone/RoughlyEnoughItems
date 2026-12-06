@@ -38,6 +38,7 @@ import net.minecraft.core.HolderSet;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.component.predicates.PotionsPredicate;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.codec.ByteBufCodecs;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
@@ -64,7 +65,8 @@ public class DefaultBrewingDisplay implements Display {
             RecordCodecBuilder.mapCodec(instance -> instance.group(
                     EntryIngredient.codec().fieldOf("input").forGetter(d -> d.input),
                     EntryIngredient.codec().fieldOf("reactant").forGetter(d -> d.reactant),
-                    EntryIngredient.codec().fieldOf("output").forGetter(d -> d.output)
+                    EntryIngredient.codec().fieldOf("output").forGetter(d -> d.output),
+                    Identifier.CODEC.optionalFieldOf("location").forGetter(DefaultBrewingDisplay::getDisplayLocation)
             ).apply(instance, DefaultBrewingDisplay::new)),
             StreamCodec.composite(
                     EntryIngredient.streamCodec(),
@@ -73,19 +75,22 @@ public class DefaultBrewingDisplay implements Display {
                     d -> d.reactant,
                     EntryIngredient.streamCodec(),
                     d -> d.output,
+                    ByteBufCodecs.optional(Identifier.STREAM_CODEC),
+                    DefaultBrewingDisplay::getDisplayLocation,
                     DefaultBrewingDisplay::new
             ));
     
     private final EntryIngredient reactant;
     private final EntryIngredient input;
     private final EntryIngredient output;
+    private final Optional<Identifier> location;
     
     public DefaultBrewingDisplay(BrewingRecipe recipe) {
-        this(recipe.input(), recipe.ingredient(), recipe.output());
+        this(recipe.input(), recipe.ingredient(), recipe.output(), Optional.empty());
     }
     
     public DefaultBrewingDisplay(RecipeHolder<net.minecraft.world.item.crafting.BrewingRecipe> holder) {
-        this(toEntryIngredient(holder.value().getInput()), toEntryIngredient(holder.value().getReagent()), EntryIngredients.of(holder.value().getOutput().create()));
+        this(toEntryIngredient(holder.value().getInput()), toEntryIngredient(holder.value().getReagent()), EntryIngredients.of(holder.value().getOutput().create()), Optional.of(holder.id().identifier()));
     }
     
     private static EntryIngredient toEntryIngredient(PotionIngredient ingredient) {
@@ -108,9 +113,14 @@ public class DefaultBrewingDisplay implements Display {
     }
     
     public DefaultBrewingDisplay(EntryIngredient input, EntryIngredient reactant, EntryIngredient output) {
+        this(input, reactant, output, Optional.empty());
+    }
+    
+    public DefaultBrewingDisplay(EntryIngredient input, EntryIngredient reactant, EntryIngredient output, Optional<Identifier> location) {
         this.input = input.map(stack -> stack.copy().tooltip(Component.translatable("category.rei.brewing.input").withStyle(ChatFormatting.YELLOW)));
         this.reactant = reactant.map(stack -> stack.copy().tooltip(Component.translatable("category.rei.brewing.reactant").withStyle(ChatFormatting.YELLOW)));
         this.output = output.map(stack -> stack.copy().tooltip(Component.translatable("category.rei.brewing.result").withStyle(ChatFormatting.YELLOW)));
+        this.location = location;
     }
     
     @Override
@@ -130,7 +140,7 @@ public class DefaultBrewingDisplay implements Display {
     
     @Override
     public Optional<Identifier> getDisplayLocation() {
-        return Optional.empty();
+        return location;
     }
     
     @Override
@@ -142,8 +152,9 @@ public class DefaultBrewingDisplay implements Display {
         List<EntryStack<?>> stack = new ArrayList<>();
         for (int i = 0; i < slot * 2; i++)
             stack.add(EntryStack.empty());
+        EntryStack<?> outputStack = output.isEmpty() ? EntryStack.empty() : output.get(0);
         for (int i = 0; i < 6 - slot * 2; i++)
-            stack.add(output.get(0));
+            stack.add(outputStack);
         return stack;
     }
 }

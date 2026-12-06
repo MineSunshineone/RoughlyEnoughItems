@@ -25,6 +25,7 @@ package me.shedaniel.rei.impl.client.search.collapsed;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import me.shedaniel.rei.api.client.registry.entry.CollapsibleEntryRegistry;
 import me.shedaniel.rei.impl.common.InternalLogger;
 import me.shedaniel.rei.impl.common.entry.type.collapsed.CollapsibleEntryRegistryImpl;
@@ -37,8 +38,8 @@ import java.util.HashSet;
 import java.util.Set;
 
 public class CollapsedEntriesCache {
-    private static CollapsedEntriesCache instance = new CollapsedEntriesCache();
-    private final Long2ObjectMap<Set<Identifier>> cache = new Long2ObjectOpenHashMap<>();
+    private static volatile CollapsedEntriesCache instance = new CollapsedEntriesCache();
+    private volatile Long2ObjectMap<Set<Identifier>> cache = new Long2ObjectOpenHashMap<>();
     
     public static void reset() {
         CollapsedEntriesCache.instance = new CollapsedEntriesCache();
@@ -52,24 +53,29 @@ public class CollapsedEntriesCache {
         Collection<CollapsibleEntryRegistryImpl.Entry> entries = ((CollapsibleEntryRegistryImpl) CollapsibleEntryRegistry.getInstance()).getEntries();
         InternalLogger.getInstance().debug("Preparing collapsed entry groups cache with %d entries and %d stacks", entries.size(), stacks.size());
         
+        Long2ObjectMap<Set<Identifier>> newCache = new Long2ObjectOpenHashMap<>();
         for (CollapsibleEntryRegistryImpl.Entry entry : entries) {
             if (entry.canCache()) {
-                for (HashedEntryStackWrapper stack : stacks) {
-                    if (entry.getMatcher().matches(stack.unwrap(), stack.hashExact())) {
-                        cache.computeIfAbsent(stack.hashExact(), $ -> new HashSet<>())
+                CollapsibleEntryRegistryImpl.Matcher matcher = entry.getMatcher();
+                if (matcher instanceof CollapsibleEntryRegistryImpl.ListMatcher listMatcher) {
+                    LongIterator iterator = listMatcher.getHashes().iterator();
+                    while (iterator.hasNext()) {
+                        long hash = iterator.nextLong();
+                        newCache.computeIfAbsent(hash, $ -> new HashSet<>())
                                 .add(entry.getId());
-                    } else {
-                        Set<Identifier> locations = cache.get(stack.hashExact());
-                        if (locations != null) {
-                            locations.remove(entry.getId());
-                            if (locations.isEmpty()) {
-                                cache.remove(stack.hashExact());
-                            }
+                    }
+                } else {
+                    for (HashedEntryStackWrapper stack : stacks) {
+                        long hash = stack.hashExact();
+                        if (matcher.matches(stack.unwrap(), hash)) {
+                            newCache.computeIfAbsent(hash, $ -> new HashSet<>())
+                                    .add(entry.getId());
                         }
                     }
                 }
             }
         }
+        this.cache = newCache;
         
         InternalLogger.getInstance().debug("Prepared collapsed entry groups cache with %d entries and %d stacks", entries.size(), stacks.size());
     }

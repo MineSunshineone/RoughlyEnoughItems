@@ -61,6 +61,19 @@ public final class Internals {
     private static Supplier<ContextMap> slotDisplayContext = () -> ContextMap.builder()
             .set(SlotDisplayContext.REGISTRIES, getRegistryAccess())
             .buildAndValidate(SlotDisplayContext.CONTEXT);
+    private static final ThreadLocal<Boolean> suppressTagCapture = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    public static boolean isTagCaptureSuppressed() {
+        return suppressTagCapture.get();
+    }
+
+    public static void setTagCaptureSuppressed(boolean suppressed) {
+        if (suppressed) {
+            suppressTagCapture.set(Boolean.TRUE);
+        } else {
+            suppressTagCapture.remove();
+        }
+    }
 
     private static <T> T throwNotSetup() {
         throw new AssertionError("REI Internals have not been initialized!");

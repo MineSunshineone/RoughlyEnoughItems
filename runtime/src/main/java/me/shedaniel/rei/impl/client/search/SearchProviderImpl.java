@@ -62,7 +62,17 @@ public class SearchProviderImpl implements SearchProvider {
         public SearchFilterImpl(String filter, InputMethod<?> inputMethod) {
             this.filter = filter;
             this.inputMethod = inputMethod;
-            this.arguments = Suppliers.memoize(() -> Argument.bakeArguments(filter));
+            this.arguments = Suppliers.memoize(() -> {
+                List<CompoundArgument> baked = Argument.bakeArguments(filter);
+                for (CompoundArgument compound : baked) {
+                    for (AlternativeArgument alternative : compound) {
+                        for (Argument<?, ?> argument : alternative) {
+                            argument.getExpandedFilters(inputMethod);
+                        }
+                    }
+                }
+                return baked;
+            });
             this.argumentTypes = Suppliers.memoize(() -> this.arguments.get().stream()
                     .flatMap(CompoundArgument::stream)
                     .flatMap(AlternativeArgument::stream)

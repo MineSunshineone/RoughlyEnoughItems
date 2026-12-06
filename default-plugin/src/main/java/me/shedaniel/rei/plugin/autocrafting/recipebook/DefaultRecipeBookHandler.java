@@ -25,37 +25,64 @@ package me.shedaniel.rei.plugin.autocrafting.recipebook;
 
 import me.shedaniel.rei.api.client.ClientHelper;
 import me.shedaniel.rei.api.client.registry.transfer.TransferHandler;
+import me.shedaniel.rei.api.common.category.CategoryIdentifier;
 import me.shedaniel.rei.api.common.display.Display;
 import me.shedaniel.rei.api.common.display.SimpleGridMenuDisplay;
 import me.shedaniel.rei.plugin.client.displays.ClientsidedCraftingDisplay;
 import me.shedaniel.rei.plugin.client.displays.ClientsidedRecipeBookDisplay;
+import me.shedaniel.rei.plugin.common.BuiltinPlugin;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.minecraft.client.gui.screens.inventory.AbstractRecipeBookScreen;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.inventory.BlastFurnaceMenu;
 import net.minecraft.world.inventory.CraftingMenu;
+import net.minecraft.world.inventory.FurnaceMenu;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.RecipeBookMenu;
+import net.minecraft.world.inventory.SmokerMenu;
 import net.minecraft.world.item.crafting.display.RecipeDisplayId;
 
 @Environment(EnvType.CLIENT)
 public class DefaultRecipeBookHandler implements TransferHandler {
+    private static boolean isCompatible(RecipeBookMenu container, Display display) {
+        CategoryIdentifier<?> category = display.getCategoryIdentifier();
+        if (container instanceof CraftingMenu || container instanceof InventoryMenu) {
+            return BuiltinPlugin.CRAFTING.equals(category);
+        }
+        if (container instanceof FurnaceMenu) {
+            return BuiltinPlugin.SMELTING.equals(category);
+        }
+        if (container instanceof SmokerMenu) {
+            return BuiltinPlugin.SMOKING.equals(category);
+        }
+        if (container instanceof BlastFurnaceMenu) {
+            return BuiltinPlugin.BLASTING.equals(category);
+        }
+        return false;
+    }
+    
     @Override
     public ApplicabilityResult checkApplicable(Context context) {
         if (context.getDisplay() instanceof SimpleGridMenuDisplay && ClientHelper.getInstance().canUseMovePackets())
             return ApplicabilityResult.createNotApplicable();
         Display display = context.getDisplay();
+        if (!(display instanceof ClientsidedRecipeBookDisplay))
+            return ApplicabilityResult.createNotApplicable();
         if (!(context.getMenu() instanceof RecipeBookMenu container))
             return ApplicabilityResult.createNotApplicable();
-        if (container == null)
+        if (!isCompatible(container, display))
             return ApplicabilityResult.createNotApplicable();
         return ApplicabilityResult.createApplicable();
     }
     
     @Override
     public Result handle(Context context) {
-        RecipeBookMenu container = (RecipeBookMenu) context.getMenu();
+        if (!(context.getMenu() instanceof RecipeBookMenu container))
+            return Result.createNotApplicable();
         Display display = context.getDisplay();
+        if (!isCompatible(container, display))
+            return Result.createNotApplicable();
         if (display instanceof ClientsidedCraftingDisplay craftingDisplay) {
             if (craftingDisplay.recipeDisplayId().isPresent()) {
                 int h = -1, w = -1;
@@ -73,7 +100,7 @@ public class DefaultRecipeBookHandler implements TransferHandler {
                     return Result.createFailed(Component.translatable("error.rei.transfer.too_small", h, w));
                 if (!context.isActuallyCrafting())
                     return Result.createSuccessful();
-                context.getMinecraft().setScreenAndShow(context.getContainerScreen());
+                context.getMinecraft().gui.setScreen(context.getContainerScreen());
                 if (context.getContainerScreen() instanceof AbstractRecipeBookScreen<?> screen)
                     screen.recipeBookComponent.ghostSlots.clear();
                 context.getMinecraft().gameMode.handlePlaceRecipe(container.containerId, id, context.isStackedCrafting());
@@ -84,7 +111,7 @@ public class DefaultRecipeBookHandler implements TransferHandler {
                 RecipeDisplayId id = defaultDisplay.recipeDisplayId().get();
                 if (!context.isActuallyCrafting())
                     return Result.createSuccessful();
-                context.getMinecraft().setScreenAndShow(context.getContainerScreen());
+                context.getMinecraft().gui.setScreen(context.getContainerScreen());
                 if (context.getContainerScreen() instanceof AbstractRecipeBookScreen<?> screen)
                     screen.recipeBookComponent.ghostSlots.clear();
                 context.getMinecraft().gameMode.handlePlaceRecipe(container.containerId, id, context.isStackedCrafting());

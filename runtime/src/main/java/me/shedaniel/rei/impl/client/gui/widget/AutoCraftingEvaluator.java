@@ -109,7 +109,7 @@ public class AutoCraftingEvaluator {
                 
                 if (transferResult.isBlocking() && actuallyCrafting) {
                     if (transferResult.isReturningToScreen()) {
-                        Minecraft.getInstance().setScreenAndShow(containerScreen);
+                        Minecraft.getInstance().gui.setScreen(containerScreen);
                         REIRuntime.getInstance().getOverlay().ifPresent(ScreenOverlay::queueReloadOverlay);
                     }
                     

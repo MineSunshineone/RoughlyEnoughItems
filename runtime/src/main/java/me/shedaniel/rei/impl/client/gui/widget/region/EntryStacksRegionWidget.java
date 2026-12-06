@@ -43,12 +43,14 @@ import me.shedaniel.rei.api.client.gui.drag.component.DraggableComponentProvider
 import me.shedaniel.rei.api.client.gui.drag.component.DraggableComponentVisitorWidget;
 import me.shedaniel.rei.api.client.gui.widgets.Widget;
 import me.shedaniel.rei.api.client.gui.widgets.WidgetWithBounds;
+import me.shedaniel.rei.api.client.registry.screen.ScreenRegistry;
 import me.shedaniel.rei.api.common.entry.EntrySerializer;
 import me.shedaniel.rei.api.common.entry.EntryStack;
 import me.shedaniel.rei.api.common.util.CollectionUtils;
 import me.shedaniel.rei.impl.client.gui.widget.EntryRendererManager;
 import me.shedaniel.rei.impl.client.gui.widget.EntryWidget;
 import me.shedaniel.rei.api.client.gui.compat.GuiGraphics;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -80,7 +82,7 @@ public class EntryStacksRegionWidget<T extends RegionEntry<T>> extends WidgetWit
         
         @Override
         public int getMaxScrollHeight() {
-            if (innerBounds.width == 0) return 0;
+            if (innerBounds == null || innerBounds.width == 0) return 0;
             return Mth.ceil((entries.size() + blockedCount) / (innerBounds.width / (float) entrySize())) * entrySize();
         }
         
@@ -95,6 +97,15 @@ public class EntryStacksRegionWidget<T extends RegionEntry<T>> extends WidgetWit
     private final Int2ObjectMap<RealRegionEntry<T>> removedEntries = new Int2ObjectLinkedOpenHashMap<>();
     private List<RegionEntryWidget<T>> entriesList = Lists.newArrayList();
     private List<Widget> children = Lists.newArrayList();
+    private final List<RegionEntryWidget<T>> visibleEntries = new ArrayList<>();
+    private final Rectangle lastLayoutBounds = new Rectangle();
+    private int lastLayoutEntrySize = -1;
+    private boolean lastLeftHandSidePanel;
+    private int lastScrollAmountInt = Integer.MIN_VALUE;
+    private boolean wasDraggingOver = false;
+    private @Nullable Screen lastExclusionScreen = null;
+    private long lastExclusionZonesHash = Long.MIN_VALUE;
+    private boolean layoutDirty = true;
     
     public EntryStacksRegionWidget(RegionListener<T> listener) {
         this.listener = listener;
@@ -110,7 +121,30 @@ public class EntryStacksRegionWidget<T extends RegionEntry<T>> extends WidgetWit
         if (bounds.isEmpty()) return;
         
         int entrySize = entrySize();
-        updateEntriesPosition(entry -> true);
+        boolean leftHandSidePanel = ConfigObject.getInstance().isLeftHandSidePanel();
+        int scrollAmountInt = scrolling.scrollAmountInt();
+        DraggingContext<?> dragContext = DraggingContext.getInstance();
+        boolean isDraggingOver = (dragContext.isDraggingStack() || dragContext.isDraggingComponent())
+                && bounds.contains(dragContext.getCurrentPosition());
+        Screen screen = Minecraft.getInstance().gui.screen();
+        long exclusionHash = computeExclusionZonesHash(screen);
+        
+        if (layoutDirty
+                || innerBounds == null
+                || !lastLayoutBounds.equals(bounds)
+                || lastLayoutEntrySize != entrySize
+                || lastLeftHandSidePanel != leftHandSidePanel
+                || lastScrollAmountInt != scrollAmountInt
+                || isDraggingOver
+                || wasDraggingOver
+                || lastExclusionScreen != screen
+                || lastExclusionZonesHash != exclusionHash) {
+            updateEntriesPosition(entry -> true);
+            wasDraggingOver = isDraggingOver;
+            lastExclusionScreen = screen;
+            lastExclusionZonesHash = exclusionHash;
+        }
+        
         for (RealRegionEntry<T> entry : entries.values()) {
             entry.update(delta);
         }
@@ -127,16 +161,35 @@ public class EntryStacksRegionWidget<T extends RegionEntry<T>> extends WidgetWit
         }
         
         graphics.enableScissor(bounds.x, bounds.y, bounds.getMaxX(), bounds.getMaxY());
-        
-        Stream<RegionEntryWidget<T>> entryStream = this.entriesList.stream()
-                .filter(entry -> entry.getBounds().getMaxY() >= this.bounds.getY() && entry.getBounds().y <= this.bounds.getMaxY());
-        
-        new EntryRendererManager<>(entryStream.collect(Collectors.toList()))
-                .render(graphics, mouseX, mouseY, delta);
-        
-        updatePosition(delta);
-        scrolling.renderScrollBar(graphics, 0, REIRuntime.getInstance().isDarkThemeEnabled() ? 0.8f : 1f);
-        graphics.disableScissor();
+        try {
+            visibleEntries.clear();
+            int boundsMinY = this.bounds.y;
+            int boundsMaxY = this.bounds.getMaxY();
+            for (int i = 0, n = this.entriesList.size(); i < n; i++) {
+                RegionEntryWidget<T> entry = this.entriesList.get(i);
+                Rectangle entryBounds = entry.getBounds();
+                if (entryBounds.getMaxY() >= boundsMinY && entryBounds.y <= boundsMaxY) {
+                    visibleEntries.add(entry);
+                }
+            }
+            EntryRendererManager.renderEntries(false, null, null, graphics, mouseX, mouseY, delta, visibleEntries);
+            visibleEntries.clear();
+            
+            updatePosition(delta);
+            scrolling.renderScrollBar(graphics, 0, REIRuntime.getInstance().isDarkThemeEnabled() ? 0.8f : 1f);
+        } finally {
+            graphics.disableScissor();
+        }
+    }
+    
+    private static long computeExclusionZonesHash(@Nullable Screen screen) {
+        if (screen == null) return 0L;
+        List<Rectangle> zones = ScreenRegistry.getInstance().exclusionZones().getExclusionZones(screen);
+        long hash = 1L;
+        for (int i = 0, n = zones.size(); i < n; i++) {
+            hash = 31L * hash + zones.get(i).hashCode();
+        }
+        return hash;
     }
     
     @Override
@@ -427,6 +480,11 @@ public class EntryStacksRegionWidget<T extends RegionEntry<T>> extends WidgetWit
                 }
             }
         }
+        lastLayoutBounds.setBounds(bounds);
+        lastLayoutEntrySize = entrySize;
+        lastLeftHandSidePanel = ConfigObject.getInstance().isLeftHandSidePanel();
+        lastScrollAmountInt = scrolling.scrollAmountInt();
+        layoutDirty = false;
     }
     
     private int getReleaseIndex(@Nullable Point position) {

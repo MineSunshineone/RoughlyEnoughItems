@@ -41,12 +41,12 @@ public abstract class MixinClientPacketListener {
     
     @Shadow public abstract RegistryAccess.Frozen registryAccess();
     
-    @Inject(method = "handleUpdateRecipes", at = @At("HEAD"))
+    @Inject(method = "handleUpdateRecipes", at = @At(value = "INVOKE", target = "Lnet/minecraft/network/protocol/PacketUtils;ensureRunningOnSameThread(Lnet/minecraft/network/protocol/Packet;Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/PacketProcessor;)V", shift = At.Shift.AFTER))
     private void handleUpdateRecipes(ClientboundUpdateRecipesPacket clientboundUpdateRecipesPacket, CallbackInfo ci) {
         RoughlyEnoughItemsCoreClient.PRE_UPDATE_RECIPES.invoker().accept(recipes(), registryAccess());
     }
     
-    @Inject(method = "handleUpdateTags", at = @At("HEAD"))
+    @Inject(method = "handleUpdateTags", at = @At("RETURN"))
     private void handleUpdateTags(ClientboundUpdateTagsPacket packet, CallbackInfo ci) {
         RoughlyEnoughItemsCoreClient.POST_UPDATE_TAGS.invoker().run();
     }

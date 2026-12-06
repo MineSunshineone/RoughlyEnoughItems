@@ -57,14 +57,18 @@ public final class InstanceHelper {
         
         if (Platform.getEnvironment() == Env.CLIENT) {
             access = registryAccessFromClient();
-        } else if (GameInstance.getServer() != null) {
-            access = GameInstance.getServer().registryAccess();
+        } else {
+            var server = GameInstance.getServer();
+            if (server != null) {
+                access = server.registryAccess();
+            }
         }
         
-        if (access == null && !this.warnedRegistryAccess) {
-            this.warnedRegistryAccess = true;
-            
-            InternalLogger.getInstance().throwException(new IllegalStateException("Cannot get registry access!"));
+        if (access == null) {
+            if (!this.warnedRegistryAccess) {
+                this.warnedRegistryAccess = true;
+                InternalLogger.getInstance().throwException(new IllegalStateException("Cannot get registry access!"));
+            }
             return RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         }
         
@@ -74,13 +78,19 @@ public final class InstanceHelper {
     @Environment(EnvType.CLIENT)
     @Nullable
     public static ClientPacketListener connectionFromClient() {
-        if (Minecraft.getInstance().level != null) {
-            return Minecraft.getInstance().level.connection;
-        } else if (Minecraft.getInstance().getConnection() != null) {
-            return Minecraft.getInstance().getConnection();
-        } else if (Minecraft.getInstance().gameMode != null) {
+        Minecraft minecraft = Minecraft.getInstance();
+        var level = minecraft.level;
+        if (level != null) {
+            return level.connection;
+        }
+        var connection = minecraft.getConnection();
+        if (connection != null) {
+            return connection;
+        }
+        var gameMode = minecraft.gameMode;
+        if (gameMode != null) {
             // Sometimes the packet is sent way too fast and is between the connection and the level, better safe than sorry
-            return Minecraft.getInstance().gameMode.connection;
+            return gameMode.connection;
         }
         
         return null;

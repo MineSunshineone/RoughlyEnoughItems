@@ -106,15 +106,15 @@ public abstract class InputSlotCrafter<T extends AbstractContainerMenu, C extend
         if (takenSlot != null) {
             ItemStack takenStack = takenSlot.getItemStack().copy();
             if (!takenStack.isEmpty()) {
-                if (takenStack.getCount() > 1) {
-                    takenSlot.takeStack(1);
-                } else {
-                    takenSlot.setItemStack(ItemStack.EMPTY);
-                }
-                
                 takenStack.setCount(1);
                 if (!slot.canPlace(takenStack)) {
                     return;
+                }
+                
+                if (takenSlot.getItemStack().getCount() > 1) {
+                    takenSlot.takeStack(1);
+                } else {
+                    takenSlot.setItemStack(ItemStack.EMPTY);
                 }
                 
                 if (slot.getItemStack().isEmpty()) {

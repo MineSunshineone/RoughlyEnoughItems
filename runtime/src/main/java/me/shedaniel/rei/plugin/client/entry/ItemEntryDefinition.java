@@ -169,7 +169,7 @@ public class ItemEntryDefinition implements EntryDefinition<ItemStack>, EntrySer
     
     @Override
     public Codec<ItemStack> codec() {
-        return ItemStack.CODEC;
+        return ItemStack.OPTIONAL_CODEC;
     }
     
     @Override

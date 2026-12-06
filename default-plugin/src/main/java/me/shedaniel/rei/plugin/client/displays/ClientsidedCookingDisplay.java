@@ -138,7 +138,7 @@ public abstract class ClientsidedCookingDisplay extends BasicDisplay implements 
     }
     
     public static class Smoking extends ClientsidedCookingDisplay {
-        public static DisplaySerializer<Blasting> SERIALIZER = serializer(Blasting::new);
+        public static DisplaySerializer<Smoking> SERIALIZER = serializer(Smoking::new);
         
         public Smoking(FurnaceRecipeDisplay recipe, Optional<RecipeDisplayId> id) {
             super(recipe, id);

@@ -46,6 +46,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
+import org.joml.Matrix3x2f;
 import org.joml.Vector3f;
 
 import java.util.*;
@@ -173,9 +174,15 @@ public class DisplayEntry extends WidgetWithBounds {
             return;
         }
         
+        float xScale = xScale();
+        float yScale = yScale();
+        if (xScale <= 0 || yScale <= 0) {
+            return;
+        }
+        
         graphics.pose().pushMatrix();
         graphics.pose().translate(xOffset(), yOffset());
-        graphics.pose().scale(xScale(), yScale());
+        graphics.pose().scale(xScale, yScale);
         
         for (Widget widget : widgets.get()) {
             widget.render(graphics, transformMouseX(mouseX), transformMouseY(mouseY), delta);
@@ -207,12 +214,18 @@ public class DisplayEntry extends WidgetWithBounds {
                 
                 if (result.renderer != null) {
                     graphics.pose().pushMatrix();
-                    graphics.pose().translate(xOffset(), yOffset());
-                    graphics.pose().scale(xScale(), yScale());
-                    
-                    Rectangle transformedBounds = MatrixUtils.transform(MatrixUtils.inverse(graphics.pose()), getBounds());
-                    result.renderer.render(graphics, mouseX, mouseY, delta, widgets.get(), transformedBounds, display);
-                    graphics.pose().popMatrix();
+                    try {
+                        graphics.pose().translate(xOffset(), yOffset());
+                        graphics.pose().scale(xScale, yScale);
+                        
+                        Matrix3x2f inverse = MatrixUtils.inverse(graphics.pose());
+                        if (inverse != null) {
+                            Rectangle transformedBounds = MatrixUtils.transform(inverse, getBounds());
+                            result.renderer.render(graphics, mouseX, mouseY, delta, widgets.get(), transformedBounds, display);
+                        }
+                    } finally {
+                        graphics.pose().popMatrix();
+                    }
                 }
             } else {
                 graphics.pose().popMatrix();
@@ -222,6 +235,7 @@ public class DisplayEntry extends WidgetWithBounds {
     
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (xScale() <= 0 || yScale() <= 0) return false;
         if (containsMouse(event.x() + xOffset, event.y())) {
             for (Widget widget : widgets.get()) {
                 if (widget.mouseClicked(new MouseButtonEvent(transformMouseX(event.x()), transformMouseY(event.y()), event.buttonInfo()), doubleClick)) {
@@ -237,6 +251,7 @@ public class DisplayEntry extends WidgetWithBounds {
     
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
+        if (xScale() <= 0 || yScale() <= 0) return super.mouseReleased(event);
         if (containsMouse(event.x() + xOffset, event.y())) {
             for (Widget widget : widgets.get()) {
                 if (widget.mouseReleased(new MouseButtonEvent(transformMouseX(event.x()), transformMouseY(event.y()), event.buttonInfo()))) {
@@ -262,6 +277,7 @@ public class DisplayEntry extends WidgetWithBounds {
     
     @Override
     public boolean keyPressed(KeyEvent event) {
+        if (xScale() <= 0 || yScale() <= 0) return super.keyPressed(event);
         try {
             Widget.pushMouse(new Point(transformMouseX(mouse().x), transformMouseY(mouse().y)));
             for (Widget widget : widgets.get()) {
@@ -302,19 +318,27 @@ public class DisplayEntry extends WidgetWithBounds {
     }
     
     protected int transformMouseX(int mouseX) {
-        return Math.round((mouseX - xOffset()) / xScale());
+        float scale = xScale();
+        if (scale <= 0) return -1000;
+        return Math.round((mouseX - xOffset()) / scale);
     }
     
     protected int transformMouseY(int mouseY) {
-        return Math.round((mouseY - yOffset()) / yScale());
+        float scale = yScale();
+        if (scale <= 0) return -1000;
+        return Math.round((mouseY - yOffset()) / scale);
     }
     
     protected double transformMouseX(double mouseX) {
-        return (mouseX - xOffset()) / xScale();
+        float scale = xScale();
+        if (scale <= 0) return -1000;
+        return (mouseX - xOffset()) / scale;
     }
     
     protected double transformMouseY(double mouseY) {
-        return (mouseY - yOffset()) / yScale();
+        float scale = yScale();
+        if (scale <= 0) return -1000;
+        return (mouseY - yOffset()) / scale;
     }
     
     @Override

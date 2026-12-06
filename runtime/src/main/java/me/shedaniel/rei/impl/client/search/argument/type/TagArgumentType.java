@@ -36,6 +36,7 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 @ApiStatus.Internal
@@ -43,6 +44,11 @@ import java.util.stream.Stream;
 public final class TagArgumentType extends ArgumentType<Unit, String[]> {
     private static final String[] EMPTY_ARRAY = new String[0];
     private static final Style STYLE = Style.EMPTY.withColor(TextColor.fromRgb(0x9efff4));
+    private static final ConcurrentHashMap<TagKey<?>, String> TAG_STRING_CACHE = new ConcurrentHashMap<>();
+    
+    public static void clearCache() {
+        TAG_STRING_CACHE.clear();
+    }
     
     @Override
     public String getName() {
@@ -87,6 +93,6 @@ public final class TagArgumentType extends ArgumentType<Unit, String[]> {
     }
     
     private static String toString(TagKey<?> tagKey) {
-        return Objects.toString(tagKey.location());
+        return TAG_STRING_CACHE.computeIfAbsent(tagKey, key -> Objects.toString(key.location()));
     }
 }

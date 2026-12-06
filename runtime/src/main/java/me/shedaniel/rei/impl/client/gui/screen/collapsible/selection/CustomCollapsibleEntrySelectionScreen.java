@@ -157,7 +157,7 @@ public class CustomCollapsibleEntrySelectionScreen extends me.shedaniel.rei.impl
         {
             Component backText = Component.literal("↩ ").append(Component.translatable("gui.back"));
             this.backButton = new Button.Plain(0, 0, Minecraft.getInstance().font.width(backText) + 10, 20, backText, button -> {
-                minecraft.setScreenAndShow(parent);
+                minecraft.gui.setScreen(parent);
                 this.parent = null;
             }, Supplier::get) {};
         }
@@ -166,7 +166,7 @@ public class CustomCollapsibleEntrySelectionScreen extends me.shedaniel.rei.impl
     
     @Override
     public void onClose() {
-        this.minecraft.setScreenAndShow(parent);
+        this.minecraft.gui.setScreen(parent);
         this.parent = null;
     }
     

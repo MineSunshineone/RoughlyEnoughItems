@@ -181,7 +181,7 @@ public class UncertainDisplayViewingScreen extends REIScreen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         if (event.key() == InputConstants.KEY_ESCAPE || this.minecraft.options.keyInventory.matches(event)) {
-            Minecraft.getInstance().setScreenAndShow(parent);
+            Minecraft.getInstance().gui.setScreen(parent);
             if (parent instanceof AbstractContainerScreen) {
                 REIRuntime.getInstance().getOverlay().get().queueReloadOverlay();
             }

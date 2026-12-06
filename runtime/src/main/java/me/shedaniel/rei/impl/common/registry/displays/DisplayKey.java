@@ -23,38 +23,16 @@
 
 package me.shedaniel.rei.impl.common.registry.displays;
 
-import com.google.common.collect.Maps;
 import me.shedaniel.rei.api.common.category.CategoryIdentifier;
 import net.minecraft.resources.Identifier;
 
-import java.util.Collections;
-import java.util.Map;
-
-public class DisplayKey {
-    private static final Map<String, DisplayKey> VALUES = Collections.synchronizedMap(Maps.newIdentityHashMap());
-    private final CategoryIdentifier<?> categoryIdentifier;
-    private final Identifier location;
-    
+public record DisplayKey(CategoryIdentifier<?> categoryIdentifier, Identifier location) {
     public static DisplayKey create(CategoryIdentifier<?> categoryIdentifier, Identifier location) {
-        String string = (categoryIdentifier + ":" + location).intern();
-        return VALUES.computeIfAbsent(string, $ -> new DisplayKey(categoryIdentifier, location));
-    }
-    
-    private DisplayKey(CategoryIdentifier<?> categoryIdentifier, Identifier location) {
-        this.categoryIdentifier = categoryIdentifier;
-        this.location = location;
+        return new DisplayKey(categoryIdentifier, location);
     }
     
     @Override
     public String toString() {
         return "DisplayKey[" + this.categoryIdentifier + " / " + this.location + "]";
-    }
-    
-    public CategoryIdentifier<?> categoryIdentifier() {
-        return this.categoryIdentifier;
-    }
-    
-    public Identifier location() {
-        return this.location;
     }
 }

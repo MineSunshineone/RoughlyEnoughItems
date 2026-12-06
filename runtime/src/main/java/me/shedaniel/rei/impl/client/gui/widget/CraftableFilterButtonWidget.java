@@ -43,6 +43,7 @@ import me.shedaniel.rei.impl.client.REIRuntimeImpl;
 import me.shedaniel.rei.impl.client.config.ConfigManagerImpl;
 import me.shedaniel.rei.impl.client.config.ConfigObjectImpl;
 import me.shedaniel.rei.impl.client.gui.ScreenOverlayImpl;
+import me.shedaniel.rei.impl.client.gui.craftable.CraftableFilter;
 import me.shedaniel.rei.impl.client.gui.modules.MenuAccess;
 import me.shedaniel.rei.impl.client.gui.modules.entries.SeparatorMenuEntry;
 import me.shedaniel.rei.impl.client.gui.modules.entries.SubMenuEntry;
@@ -72,7 +73,12 @@ public class CraftableFilterButtonWidget {
                 .focusable(false)
                 .onClick(button -> {
                     ConfigManager.getInstance().toggleCraftableOnly();
-                    ScreenOverlayImpl.getEntryListWidget().updateSearch(REIRuntimeImpl.getSearchField().getText(), true);
+                    if (ConfigManager.getInstance().isCraftableOnlyEnabled()) {
+                        CraftableFilter.INSTANCE.refreshNow();
+                        CraftableFilter.INSTANCE.markDirty();
+                    } else {
+                        ScreenOverlayImpl.getEntryListWidget().updateSearch(REIRuntimeImpl.getSearchField().getText(), true);
+                    }
                 })
                 .onRender((matrices, button) -> {
                     button.setTint(ConfigManager.getInstance().isCraftableOnlyEnabled() ? 0x3800d907 : 0x38ff0000);
@@ -145,16 +151,16 @@ public class CraftableFilterButtonWidget {
                                     Screen screen = Minecraft.getInstance().gui.screen();
                                     ConfigReloadingScreen reloadingScreen = new ConfigReloadingScreen(Component.translatable("text.rei.input.methods.initializing"),
                                             () -> !future.isDone(), () -> {
-                                        Minecraft.getInstance().setScreenAndShow(screen);
+                                        Minecraft.getInstance().gui.setScreen(screen);
                                     }, () -> {
-                                        Minecraft.getInstance().setScreenAndShow(screen);
+                                        Minecraft.getInstance().gui.setScreen(screen);
                                         InternalLogger.getInstance().error("Failed to prepare input method: cancelled");
                                         ConfigManagerImpl.getInstance().getConfig().setInputMethodId(Identifier.parse("rei:default"));
                                         future.cancel(Platform.isFabric());
                                         service.shutdown();
                                     });
                                     reloadingScreen.setSubtitle(() -> Component.translatable("text.rei.input.methods.reload.progress", String.format("%.2f", progress[0] * 100)));
-                                    Minecraft.getInstance().setScreenAndShow(reloadingScreen);
+                                    Minecraft.getInstance().gui.setScreen(reloadingScreen);
                                     access.close();
                                     future.whenComplete((unused, throwable) -> {
                                         service.shutdown();

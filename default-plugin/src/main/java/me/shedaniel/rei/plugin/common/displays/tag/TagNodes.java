@@ -26,7 +26,9 @@ package me.shedaniel.rei.plugin.common.displays.tag;
 import com.google.common.collect.Maps;
 import com.mojang.serialization.DataResult;
 import dev.architectury.event.events.client.ClientLifecycleEvent;
+import dev.architectury.event.events.client.ClientPlayerEvent;
 import dev.architectury.networking.NetworkManager;
+import dev.architectury.networking.transformers.SplitPacketTransformer;
 import dev.architectury.utils.Env;
 import dev.architectury.utils.EnvExecutor;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -52,7 +54,6 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 @ApiStatus.Internal
@@ -63,11 +64,11 @@ public class TagNodes {
     public static final CustomPacketPayload.Type<C2STagDataPacket> REQUEST_TAGS_C2S_PACKET_TYPE = new CustomPacketPayload.Type<>(REQUEST_TAGS_C2S_PACKET_ID);
     public static final CustomPacketPayload.Type<S2CTagDataPacket> REQUEST_TAGS_S2C_PACKET_TYPE = new CustomPacketPayload.Type<>(REQUEST_TAGS_S2C_PACKET_ID);
     
-    public static final Map<String, ResourceKey<? extends Registry<?>>> TAG_DIR_MAP = new HashMap<>();
+    public static final Map<String, ResourceKey<? extends Registry<?>>> TAG_DIR_MAP = new ConcurrentHashMap<>();
     public static final ThreadLocal<String> CURRENT_TAG_DIR = new ThreadLocal<>();
     public static final Map<String, Map<CollectionWrapper<?>, RawTagData>> RAW_TAG_DATA_MAP = new ConcurrentHashMap<>();
-    public static final Map<ResourceKey<? extends Registry<?>>, Map<Identifier, TagData>> TAG_DATA_MAP = new HashMap<>();
-    public static Map<ResourceKey<? extends Registry<?>>, Consumer<Consumer<DataResult<Map<Identifier, TagData>>>>> requestedTags = new HashMap<>();
+    public static final Map<ResourceKey<? extends Registry<?>>, Map<Identifier, TagData>> TAG_DATA_MAP = new ConcurrentHashMap<>();
+    public static Map<ResourceKey<? extends Registry<?>>, Consumer<Consumer<DataResult<Map<Identifier, TagData>>>>> requestedTags = new ConcurrentHashMap<>();
     
     public static class CollectionWrapper<T> {
         private final Collection<T> collection;
@@ -151,56 +152,90 @@ public class TagNodes {
             callback.accept(DataResult.success(TAG_DATA_MAP.get(resourceKey)));
         } else if (!NetworkManager.canServerReceive(REQUEST_TAGS_C2S_PACKET_ID)) {
             callback.accept(DataResult.error(() -> "Cannot request tags from server"));
-        } else if (requestedTags.containsKey(resourceKey)) {
-            requestedTags.get(resourceKey).accept(callback);
-            callback.accept(DataResult.success(TAG_DATA_MAP.getOrDefault(resourceKey, Collections.emptyMap())));
         } else {
+            Consumer<Consumer<DataResult<Map<Identifier, TagData>>>> existing = requestedTags.get(resourceKey);
+            if (existing != null) {
+                existing.accept(callback);
+                return;
+            }
+            
+            List<Consumer<DataResult<Map<Identifier, TagData>>>> callbacks = new ArrayList<>();
+            @SuppressWarnings("unchecked")
+            DataResult<Map<Identifier, TagData>>[] completed = new DataResult[1];
+            Consumer<Consumer<DataResult<Map<Identifier, TagData>>>> handler = consumer -> {
+                DataResult<Map<Identifier, TagData>> result;
+                synchronized (callbacks) {
+                    result = completed[0];
+                    if (result == null) {
+                        callbacks.add(consumer);
+                        return;
+                    }
+                }
+                consumer.accept(result);
+            };
+            
+            Consumer<Consumer<DataResult<Map<Identifier, TagData>>>> previous = requestedTags.putIfAbsent(resourceKey, handler);
+            if (previous != null) {
+                previous.accept(callback);
+                return;
+            }
+            
             UUID uuid = UUID.randomUUID();
             var packet = new C2STagDataPacket(uuid, resourceKey.identifier());
-            Client.nextUUID = uuid;
-            Client.nextResourceKey = resourceKey;
-            List<Consumer<DataResult<Map<Identifier, TagData>>>> callbacks = new CopyOnWriteArrayList<>();
-            callbacks.add(callback);
-            Client.nextCallback = mapDataResult -> {
+            handler.accept(callback);
+            Client.pendingRequests.put(uuid, new Client.PendingRequest(resourceKey, mapDataResult -> {
+                List<Consumer<DataResult<Map<Identifier, TagData>>>> toNotify;
+                synchronized (callbacks) {
+                    completed[0] = mapDataResult;
+                    toNotify = new ArrayList<>(callbacks);
+                    callbacks.clear();
+                }
                 requestedTags.put(resourceKey, c -> c.accept(mapDataResult));
-                for (Consumer<DataResult<Map<Identifier, TagData>>> consumer : callbacks) {
+                for (Consumer<DataResult<Map<Identifier, TagData>>> consumer : toNotify) {
                     consumer.accept(mapDataResult);
                 }
-            };
-            requestedTags.put(resourceKey, callbacks::add);
+            }));
             NetworkManager.sendToServer(packet);
         }
     }
     
     private static class Server {
         private static void init() {
-            NetworkManager.registerS2CPayloadType(REQUEST_TAGS_S2C_PACKET_TYPE, S2CTagDataPacket.STREAM_CODEC);
+            NetworkManager.registerS2CPayloadType(REQUEST_TAGS_S2C_PACKET_TYPE, S2CTagDataPacket.STREAM_CODEC, List.of(new SplitPacketTransformer()));
         }
     }
     
     private static class Client {
-        public static UUID nextUUID;
-        public static ResourceKey<? extends Registry<?>> nextResourceKey;
-        public static Consumer<DataResult<Map<Identifier, TagData>>> nextCallback;
+        private record PendingRequest(ResourceKey<? extends Registry<?>> resourceKey, Consumer<DataResult<Map<Identifier, TagData>>> callback) {
+        }
+        
+        private static final Map<UUID, PendingRequest> pendingRequests = new ConcurrentHashMap<>();
         
         private static void init() {
             ClientLifecycleEvent.CLIENT_LEVEL_LOAD.register(world -> {
+                pendingRequests.clear();
                 requestedTags.clear();
+            });
+            
+            ClientPlayerEvent.CLIENT_PLAYER_QUIT.register(player -> {
+                pendingRequests.clear();
+                requestedTags.clear();
+                if (Minecraft.getInstance().getSingleplayerServer() == null) {
+                    TAG_DATA_MAP.clear();
+                }
             });
             
             NetworkManager.registerReceiver(
                     NetworkManager.s2c(),
                     REQUEST_TAGS_S2C_PACKET_TYPE,
                     S2CTagDataPacket.STREAM_CODEC,
+                    List.of(new SplitPacketTransformer()),
                     (S2CTagDataPacket payload, NetworkManager.PacketContext context) -> {
-                        if (!nextUUID.equals(payload.uuid)) return;
+                        PendingRequest request = pendingRequests.remove(payload.uuid());
+                        if (request == null) return;
                         
-                        TAG_DATA_MAP.put(nextResourceKey, payload.map);
-                        nextCallback.accept(DataResult.success(payload.map));
-                        
-                        nextUUID = null;
-                        nextResourceKey = null;
-                        nextCallback = null;
+                        TAG_DATA_MAP.put(request.resourceKey(), payload.map());
+                        request.callback().accept(DataResult.success(payload.map()));
                     }
             );
         }
@@ -214,33 +249,42 @@ public class TagNodes {
     }
     
     private static <T> Optional<DataResult<TagNode<T>>> resolveTag(TagKey<T> tagKey, Registry<T> registry, Map<Identifier, TagData> tagDataMap) {
-        TagData tagData = tagDataMap.get(tagKey.location());
-        if (tagData == null) return resolveTagFromRegistry(tagKey, registry);
-        
-        TagNode<T> self = TagNode.ofReference(tagKey);
-        List<Holder<T>> holders = new ArrayList<>();
-        for (int element : tagData.otherElements()) {
-            Optional<Holder.Reference<T>> holder = registry.get(element);
-            if (holder.isPresent()) {
-                holders.add(holder.get());
-            }
-        }
-        if (!holders.isEmpty()) {
-            self.addValuesChild(HolderSet.direct(holders));
-        }
-        for (Identifier childTagId : tagData.otherTags()) {
-            TagKey<T> childTagKey = TagKey.create(tagKey.registry(), childTagId);
-            if (registry.get(childTagKey).isPresent()) {
-                Optional<DataResult<TagNode<T>>> resultOptional = resolveTag(childTagKey, registry, tagDataMap);
-                if (resultOptional.isPresent()) {
-                    DataResult<TagNode<T>> result = resultOptional.get();
-                    if (result.error().isPresent())
-                        return Optional.of(DataResult.error(() -> result.error().get().message()));
-                    self.addChild(result.result().get());
+        return resolveTag(tagKey, registry, tagDataMap, new HashSet<>());
+    }
+    
+    private static <T> Optional<DataResult<TagNode<T>>> resolveTag(TagKey<T> tagKey, Registry<T> registry, Map<Identifier, TagData> tagDataMap, Set<TagKey<T>> visited) {
+        if (!visited.add(tagKey)) return Optional.empty();
+        try {
+            TagData tagData = tagDataMap.get(tagKey.location());
+            if (tagData == null) return resolveTagFromRegistry(tagKey, registry);
+            
+            TagNode<T> self = TagNode.ofReference(tagKey);
+            List<Holder<T>> holders = new ArrayList<>();
+            for (int element : tagData.otherElements()) {
+                Optional<Holder.Reference<T>> holder = registry.get(element);
+                if (holder.isPresent()) {
+                    holders.add(holder.get());
                 }
             }
+            if (!holders.isEmpty()) {
+                self.addValuesChild(HolderSet.direct(holders));
+            }
+            for (Identifier childTagId : tagData.otherTags()) {
+                TagKey<T> childTagKey = TagKey.create(tagKey.registry(), childTagId);
+                if (registry.get(childTagKey).isPresent()) {
+                    Optional<DataResult<TagNode<T>>> resultOptional = resolveTag(childTagKey, registry, tagDataMap, visited);
+                    if (resultOptional.isPresent()) {
+                        DataResult<TagNode<T>> result = resultOptional.get();
+                        if (result.error().isPresent())
+                            return Optional.of(DataResult.error(() -> result.error().get().message()));
+                        self.addChild(result.result().get());
+                    }
+                }
+            }
+            return Optional.of(DataResult.success(self));
+        } finally {
+            visited.remove(tagKey);
         }
-        return Optional.of(DataResult.success(self));
     }
     
     private static <T> Optional<DataResult<TagNode<T>>> resolveTagFromRegistry(TagKey<T> tagKey, Registry<T> registry) {

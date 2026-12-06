@@ -54,6 +54,14 @@ public interface DisplayCache {
     
     Set<Display> getDisplaysByOutput(EntryStack<?> stack);
     
+    default boolean containsDisplayByInput(EntryStack<?> stack, Display display) {
+        return getDisplaysByInput(stack).contains(display);
+    }
+    
+    default boolean containsDisplayByOutput(EntryStack<?> stack, Display display) {
+        return getDisplaysByOutput(stack).contains(display);
+    }
+    
     default Iterable<Display> getAllDisplaysByInputs(List<EntryStack<?>> stacks) {
         if (stacks.isEmpty()) return List.of();
         Iterable<Display> inputCached = null;

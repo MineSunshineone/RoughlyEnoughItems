@@ -61,6 +61,7 @@ import me.shedaniel.rei.impl.client.gui.widget.entrylist.ScrolledEntryListWidget
 import me.shedaniel.rei.impl.client.gui.widget.favorites.FavoritesListWidget;
 import me.shedaniel.rei.impl.client.gui.widget.hint.HintsContainerWidget;
 import me.shedaniel.rei.impl.client.gui.widget.search.OverlaySearchField;
+import me.shedaniel.rei.impl.client.registry.screen.ExclusionZonesImpl;
 import me.shedaniel.rei.impl.common.util.RectangleUtils;
 import net.minecraft.client.Minecraft;
 import me.shedaniel.rei.api.client.gui.compat.GuiGraphics;
@@ -86,8 +87,9 @@ public abstract class ScreenOverlayImpl extends ScreenOverlay {
     private static EntryListWidget entryListWidget = null;
     private static FavoritesListWidget favoritesListWidget = null;
     private final List<Widget> widgets = Lists.newLinkedList();
-    public boolean shouldReload = false;
-    public boolean shouldReloadSearch = false;
+    public volatile boolean shouldReload = false;
+    public volatile boolean shouldReloadSearch = false;
+    private boolean lastCraftableOnlyEnabled = false;
     private Rectangle bounds;
     private Window window;
     private Widget configButton;
@@ -112,10 +114,18 @@ public abstract class ScreenOverlayImpl extends ScreenOverlay {
         
         ScreenOverlayImpl overlay = ScreenOverlayImpl.getInstance();
         Rectangle overlayBounds = overlay.bounds;
+        entryListWidget.init(overlay);
         entryListWidget.updateArea(Objects.requireNonNullElse(overlayBounds, new Rectangle()), REIRuntimeImpl.getSearchField() == null ? "" : REIRuntimeImpl.getSearchField().getText());
         entryListWidget.updateEntriesPosition();
         
         return entryListWidget;
+    }
+    
+    public static void clearEntryListOnQuit() {
+        if (entryListWidget != null) {
+            entryListWidget.clearEntriesOnQuit();
+        }
+        TOOLTIPS.clear();
     }
     
     @Nullable
@@ -130,9 +140,17 @@ public abstract class ScreenOverlayImpl extends ScreenOverlay {
     public void tick() {
         if (REIRuntimeImpl.getSearchField() != null) {
             REIRuntimeImpl.getSearchField().tick();
-            if (Minecraft.getInstance().player != null && !PluginManager.areAnyReloading() && Minecraft.getInstance().player.tickCount % 5 == 0) {
-                CraftableFilter.INSTANCE.tick();
+            boolean craftableOnly = ConfigManager.getInstance().isCraftableOnlyEnabled();
+            boolean canTickCraftable = craftableOnly && minecraft.gui.screen() != null && Minecraft.getInstance().player != null && !PluginManager.areAnyReloading();
+            if (canTickCraftable) {
+                if (!lastCraftableOnlyEnabled) {
+                    CraftableFilter.INSTANCE.refreshNow();
+                    CraftableFilter.INSTANCE.markDirty();
+                } else if (Minecraft.getInstance().player.tickCount % 5 == 0) {
+                    CraftableFilter.INSTANCE.tick();
+                }
             }
+            lastCraftableOnlyEnabled = craftableOnly;
         }
     }
     
@@ -227,6 +245,9 @@ public abstract class ScreenOverlayImpl extends ScreenOverlay {
     
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+        if (ScreenRegistry.getInstance().exclusionZones() instanceof ExclusionZonesImpl impl) {
+            impl.invalidateFrameCache();
+        }
         if (shouldReload || !calculateOverlayBounds().equals(bounds)) {
             init();
             getEntryListWidget().updateSearch(REIRuntimeImpl.getSearchField().getText(), true);
@@ -312,10 +333,18 @@ public abstract class ScreenOverlayImpl extends ScreenOverlay {
                 choosePageWidget.render(graphics, mouseX, mouseY, delta);
             }
         }
-        if (choosePageWidget == null) {
-            TOOLTIPS.stream().filter(Objects::nonNull)
-                    .reduce((tooltip, tooltip2) -> tooltip2)
-                    .ifPresent(tooltip -> renderTooltip(graphics, tooltip));
+        if (choosePageWidget == null && !TOOLTIPS.isEmpty()) {
+            Tooltip last = null;
+            for (int i = TOOLTIPS.size() - 1; i >= 0; i--) {
+                Tooltip tooltip = TOOLTIPS.get(i);
+                if (tooltip != null) {
+                    last = tooltip;
+                    break;
+                }
+            }
+            if (last != null) {
+                renderTooltip(graphics, last);
+            }
         }
         TOOLTIPS.clear();
         if (REIRuntime.getInstance().isOverlayVisible()) {

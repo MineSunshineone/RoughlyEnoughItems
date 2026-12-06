@@ -23,6 +23,9 @@
 
 package me.shedaniel.rei.impl.common.entry.type.collapsed;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import me.shedaniel.rei.api.client.config.entry.EntryStackProvider;
 import me.shedaniel.rei.api.client.plugins.REIClientPlugin;
 import me.shedaniel.rei.api.client.registry.entry.CollapsibleEntryRegistry;
@@ -40,26 +43,38 @@ import java.util.stream.Collectors;
 
 public class CollapsibleEntryRegistryImpl implements CollapsibleEntryRegistry {
     private final Map<Identifier, Entry> entries = new LinkedHashMap<>();
-    private final List<Entry> customEntries = new ArrayList<>();
+    private volatile List<Entry> entriesSnapshot = List.of();
+    private volatile boolean entriesDirty = false;
+    private volatile List<Entry> customEntries = List.of();
     
     @Override
     public <T> void group(Identifier id, Component name, List<? extends EntryStack<? extends T>> stacks) {
         Objects.requireNonNull(stacks, "stacks");
-        Entry old = this.entries.put(id, new Entry(id, name, new ListMatcher(CollectionUtils.map(stacks, HashedEntryStackWrapper::new)), true));
+        Entry old;
+        synchronized (this.entries) {
+            old = this.entries.put(id, new Entry(id, name, new ListMatcher(CollectionUtils.map(stacks, HashedEntryStackWrapper::new)), true));
+            if (stacks.isEmpty()) {
+                this.entries.remove(id);
+            }
+            this.entriesDirty = true;
+        }
         InternalLogger.getInstance().debug("Added collapsible entry group [%s] %s with %d entries", id, name.getString(), stacks.size());
         if (old != null) {
             InternalLogger.getInstance().warn("Overwritten collapsible entry group [%s] %s with %d entries", id, name.getString(), stacks.size());
         }
         if (stacks.isEmpty()) {
             InternalLogger.getInstance().warn("Collapsible entry group [%s] %s has no entries, ignoring.", id, name.getString());
-            this.entries.remove(id);
         }
     }
     
     @Override
     public void group(Identifier id, Component name, Predicate<? extends EntryStack<?>> predicate) {
         Objects.requireNonNull(predicate, "predicate");
-        Entry old = this.entries.put(id, new Entry(id, name, (stack, hashExact) -> ((Predicate<EntryStack<?>>) predicate).test(stack), false));
+        Entry old;
+        synchronized (this.entries) {
+            old = this.entries.put(id, new Entry(id, name, (stack, hashExact) -> ((Predicate<EntryStack<?>>) predicate).test(stack), false));
+            this.entriesDirty = true;
+        }
         InternalLogger.getInstance().debug("Added collapsible entry group [%s] %s with dynamic predicate", id, name.getString());
         if (old != null) {
             InternalLogger.getInstance().warn("Overwritten collapsible entry group [%s] %s with dynamic predicate", id, name.getString());
@@ -68,14 +83,24 @@ public class CollapsibleEntryRegistryImpl implements CollapsibleEntryRegistry {
     
     @Override
     public void startReload() {
-        this.entries.clear();
+        synchronized (this.entries) {
+            this.entries.clear();
+            this.entriesSnapshot = List.of();
+            this.entriesDirty = false;
+        }
     }
     
     @Override
     public void endReload() {
+        List<Entry> snapshot;
+        synchronized (this.entries) {
+            snapshot = List.copyOf(this.entries.values());
+            this.entriesSnapshot = snapshot;
+            this.entriesDirty = false;
+        }
         this.recollectCustomEntries();
-        InternalLogger.getInstance().debug("Registered %d collapsible entry groups: %s", entries.values().size(),
-                entries.values().stream().map(entry -> entry.getName().getString()).collect(Collectors.joining(", ")));
+        InternalLogger.getInstance().debug("Registered %d collapsible entry groups: %s", snapshot.size(),
+                snapshot.stream().map(entry -> entry.getName().getString()).collect(Collectors.joining(", ")));
     }
     
     @Override
@@ -85,24 +110,34 @@ public class CollapsibleEntryRegistryImpl implements CollapsibleEntryRegistry {
     
     public void recollectCustomEntries() {
         InternalLogger.getInstance().debug("Recollecting custom collapsible entry groups");
-        this.customEntries.clear();
+        List<Entry> nextCustomEntries = new ArrayList<>();
         for (CollapsibleConfigManager.CustomGroup customEntry : CollapsibleConfigManager.getInstance().getConfig().customGroups) {
             List<HashedEntryStackWrapper> stacks = CollectionUtils.filterAndMap(customEntry.stacks, EntryStackProvider::isValid, provider -> new HashedEntryStackWrapper(provider.provide()));
             Entry entry = new Entry(customEntry.id, Component.literal(customEntry.name),
                     new ListMatcher(stacks), false);
-            this.customEntries.add(entry);
+            nextCustomEntries.add(entry);
             InternalLogger.getInstance().debug("Added custom collapsible entry group [%s] %s with %d entries", entry.getId(), entry.getName().getString(), stacks.size());
         }
-        InternalLogger.getInstance().debug("Registered %d custom collapsible entry groups: ", customEntries.size(),
-                customEntries.stream().map(entry -> entry.getName().getString()).collect(Collectors.joining(", ")));
+        List<Entry> immutable = List.copyOf(nextCustomEntries);
+        this.customEntries = immutable;
+        InternalLogger.getInstance().debug("Registered %d custom collapsible entry groups: %s", immutable.size(),
+                immutable.stream().map(entry -> entry.getName().getString()).collect(Collectors.joining(", ")));
     }
     
     public Collection<Entry> getEntries() {
-        return entries.values();
+        if (this.entriesDirty) {
+            synchronized (this.entries) {
+                if (this.entriesDirty) {
+                    this.entriesSnapshot = List.copyOf(this.entries.values());
+                    this.entriesDirty = false;
+                }
+            }
+        }
+        return this.entriesSnapshot;
     }
     
     public List<Entry> getCustomEntries() {
-        return customEntries;
+        return this.customEntries;
     }
     
     public static class Entry {
@@ -154,16 +189,24 @@ public class CollapsibleEntryRegistryImpl implements CollapsibleEntryRegistry {
         boolean matches(EntryStack<?> stack, long hashExact);
     }
     
-    private static class ListMatcher implements Matcher {
-        private final Set<HashedEntryStackWrapper> stacks;
+    public static class ListMatcher implements Matcher {
+        private final LongSet hashes;
         
         public ListMatcher(List<? extends HashedEntryStackWrapper> stacks) {
-            this.stacks = new HashSet<>(stacks);
+            LongOpenHashSet set = new LongOpenHashSet(stacks.size());
+            for (HashedEntryStackWrapper wrapper : stacks) {
+                set.add(wrapper.hashExact());
+            }
+            this.hashes = LongSets.unmodifiable(set);
+        }
+        
+        public LongSet getHashes() {
+            return this.hashes;
         }
         
         @Override
         public boolean matches(EntryStack<?> stack, long hashExact) {
-            return this.stacks.contains(new HashedEntryStackWrapper(stack, hashExact));
+            return this.hashes.contains(hashExact);
         }
     }
 }

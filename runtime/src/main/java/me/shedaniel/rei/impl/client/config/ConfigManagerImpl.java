@@ -112,7 +112,15 @@ public class ConfigManagerImpl implements ConfigManager {
             return new JsonPrimitive(value.getName());
         });
         builder.registerDeserializer(String.class, InputConstants.Key.class, (value, marshaller) -> {
-            return InputConstants.getKey(value);
+            if (value == null || value.isEmpty()) {
+                return InputConstants.UNKNOWN;
+            }
+            try {
+                return InputConstants.getKey(value);
+            } catch (IllegalArgumentException e) {
+                InternalLogger.getInstance().warn("Unknown keybind '%s' in config, resetting to UNKNOWN", value);
+                return InputConstants.UNKNOWN;
+            }
         });
         
         // ModifierKeyCode
@@ -124,12 +132,17 @@ public class ConfigManagerImpl implements ConfigManager {
         });
         builder.registerDeserializer(JsonObject.class, ModifierKeyCode.class, (value, marshaller) -> {
             String code = value.get(String.class, "keyCode");
-            if (code.endsWith(".unknown")) {
+            if (code == null || code.isEmpty() || code.endsWith(".unknown")) {
                 return ModifierKeyCode.unknown();
             } else {
-                InputConstants.Key keyCode = InputConstants.getKey(code);
-                Modifier modifier = Modifier.of(value.getShort("modifier", (short) 0));
-                return ModifierKeyCode.of(keyCode, modifier);
+                try {
+                    InputConstants.Key keyCode = InputConstants.getKey(code);
+                    Modifier modifier = Modifier.of(value.getShort("modifier", (short) 0));
+                    return ModifierKeyCode.of(keyCode, modifier);
+                } catch (IllegalArgumentException e) {
+                    InternalLogger.getInstance().warn("Unknown modifier keybind '%s' in config, resetting to unknown", code);
+                    return ModifierKeyCode.unknown();
+                }
             }
         });
         

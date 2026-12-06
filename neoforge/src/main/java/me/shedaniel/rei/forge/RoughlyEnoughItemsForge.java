@@ -23,12 +23,16 @@
 
 package me.shedaniel.rei.forge;
 
+import me.shedaniel.rei.RoughlyEnoughItemsCore;
+import me.shedaniel.rei.RoughlyEnoughItemsState;
 import me.shedaniel.rei.impl.client.forge.MobEffectLayoutHandlerImpl;
 import me.shedaniel.rei.impl.init.RoughlyEnoughItemsInitializer;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.data.loading.DatagenModLoader;
+import net.neoforged.neoforge.event.OnDatapackSyncEvent;
 import org.jetbrains.annotations.ApiStatus;
 
 import java.util.function.Supplier;
@@ -39,6 +43,14 @@ public class RoughlyEnoughItemsForge {
     public RoughlyEnoughItemsForge() {
         if (!DatagenModLoader.isRunningDataGen()) {
             RoughlyEnoughItemsInitializer.onInitialize();
+            
+            if (FMLEnvironment.getDist() == Dist.DEDICATED_SERVER && RoughlyEnoughItemsState.getErrors().isEmpty()) {
+                NeoForge.EVENT_BUS.addListener(OnDatapackSyncEvent.class, event -> {
+                    if (event.getPlayer() == null) {
+                        RoughlyEnoughItemsCore.reloadServerDisplays();
+                    }
+                });
+            }
             
             if (FMLEnvironment.getDist() == Dist.CLIENT) {
                 MobEffectLayoutHandlerImpl.register();

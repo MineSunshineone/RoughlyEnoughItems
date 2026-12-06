@@ -25,7 +25,9 @@ package me.shedaniel.rei.impl.common.util;
 
 import me.shedaniel.math.Rectangle;
 
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.stream.Stream;
 
 public class RectangleUtils {
@@ -42,23 +44,84 @@ public class RectangleUtils {
     }
     
     public static Rectangle excludeZones(Rectangle rectangle, Stream<Rectangle> exclusionZones) {
-        return exclusionZones
-                .filter(rect -> rect.intersects(rectangle))
-                .sorted(Comparator.comparingInt(rect -> rect.width * rect.height))
-                .reduce(rectangle, (rect1, rect2) -> {
-                    int cutLeft = rect2.getMaxX() - rect1.x;
-                    int cutRight = rect1.getMaxX() - rect2.x;
-                    int cutTop = rect2.getMaxY() - rect1.y;
-                    int cutBottom = rect1.getMaxY() - rect2.y;
-                    
-                    return Stream.of(
-                                    new Rectangle(rect1.x + cutLeft, rect1.y, rect1.width - cutLeft, rect1.height),
-                                    new Rectangle(rect1.x, rect1.y, rect1.width - cutRight, rect1.height),
-                                    new Rectangle(rect1.x, rect1.y + cutTop, rect1.width, rect1.height - cutTop),
-                                    new Rectangle(rect1.x, rect1.y, rect1.width, rect1.height - cutBottom)
-                            ).filter(rect -> rect.width > 0 && rect.height > 0)
-                            .max(Comparator.comparingInt(rect -> rect.width * rect.height))
-                            .orElse(new Rectangle());
-                });
+        List<Rectangle> intersecting = new ArrayList<>();
+        exclusionZones.forEach(rect -> {
+            if (rect != null && rect.intersects(rectangle)) {
+                intersecting.add(rect);
+            }
+        });
+        if (intersecting.isEmpty()) {
+            return rectangle;
+        }
+        if (intersecting.size() > 1) {
+            intersecting.sort(Comparator.comparingInt(rect -> rect.width * rect.height));
+        }
+        int x = rectangle.x;
+        int y = rectangle.y;
+        int w = rectangle.width;
+        int h = rectangle.height;
+        for (int i = 0, size = intersecting.size(); i < size; i++) {
+            Rectangle rect2 = intersecting.get(i);
+            int maxX = x + w;
+            int maxY = y + h;
+            int cutLeft = rect2.getMaxX() - x;
+            int cutRight = maxX - rect2.x;
+            int cutTop = rect2.getMaxY() - y;
+            int cutBottom = maxY - rect2.y;
+            
+            int bestArea = 0;
+            int bestX = 0, bestY = 0, bestW = 0, bestH = 0;
+            
+            int w1 = w - cutLeft;
+            if (w1 > 0 && h > 0) {
+                int area = w1 * h;
+                if (area > bestArea) {
+                    bestArea = area;
+                    bestX = x + cutLeft;
+                    bestY = y;
+                    bestW = w1;
+                    bestH = h;
+                }
+            }
+            int w2 = w - cutRight;
+            if (w2 > 0 && h > 0) {
+                int area = w2 * h;
+                if (area > bestArea) {
+                    bestArea = area;
+                    bestX = x;
+                    bestY = y;
+                    bestW = w2;
+                    bestH = h;
+                }
+            }
+            int h3 = h - cutTop;
+            if (w > 0 && h3 > 0) {
+                int area = w * h3;
+                if (area > bestArea) {
+                    bestArea = area;
+                    bestX = x;
+                    bestY = y + cutTop;
+                    bestW = w;
+                    bestH = h3;
+                }
+            }
+            int h4 = h - cutBottom;
+            if (w > 0 && h4 > 0) {
+                int area = w * h4;
+                if (area > bestArea) {
+                    bestArea = area;
+                    bestX = x;
+                    bestY = y;
+                    bestW = w;
+                    bestH = h4;
+                }
+            }
+            
+            x = bestX;
+            y = bestY;
+            w = bestW;
+            h = bestH;
+        }
+        return new Rectangle(x, y, w, h);
     }
 }

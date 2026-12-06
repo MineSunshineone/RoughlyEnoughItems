@@ -26,21 +26,33 @@ package me.shedaniel.rei.impl.client.search;
 import me.shedaniel.rei.api.client.plugins.REIClientPlugin;
 import me.shedaniel.rei.api.common.registry.ReloadStage;
 import me.shedaniel.rei.api.common.registry.Reloadable;
+import me.shedaniel.rei.impl.client.gui.ScreenOverlayImpl;
+import me.shedaniel.rei.impl.client.gui.widget.entrylist.EntryListSearchManager;
 import me.shedaniel.rei.impl.client.search.argument.Argument;
 
 public class SearchRuntime implements Reloadable<REIClientPlugin> {
     @Override
     public void startReload() {
-        Argument.resetCache(false);
+        Argument.clearCache();
     }
     
     @Override
     public void startReload(ReloadStage stage) {
-        this.startReload();
+        if (stage == ReloadStage.START) {
+            Argument.clearCache();
+        }
     }
     
     @Override
     public void endReload(ReloadStage stage) {
-        Argument.resetCache(true);
+        if (stage == ReloadStage.END) {
+            Argument.resetCache(true);
+        }
+    }
+    
+    public static void clearCachesOnQuit() {
+        Argument.clearCache();
+        EntryListSearchManager.INSTANCE.clearCache();
+        ScreenOverlayImpl.clearEntryListOnQuit();
     }
 }

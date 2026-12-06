@@ -38,6 +38,7 @@ import net.minecraft.world.item.crafting.display.ShapedCraftingRecipeDisplay;
 import net.minecraft.world.item.crafting.display.ShapelessCraftingRecipeDisplay;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -64,6 +65,31 @@ public abstract class DefaultCraftingDisplay extends BasicDisplay implements Cra
         }
         
         return null;
+    }
+    
+    public static List<CraftingDisplay> ofAll(RecipeHolder<? extends Recipe<?>> holder) {
+        Recipe<?> recipe = holder.value();
+        if (recipe instanceof ShapelessRecipe) {
+            return List.of(new DefaultShapelessDisplay((RecipeHolder<ShapelessRecipe>) holder));
+        } else if (recipe instanceof ShapedRecipe) {
+            return List.of(new DefaultShapedDisplay((RecipeHolder<ShapedRecipe>) holder));
+        } else if (!recipe.isSpecial()) {
+            List<RecipeDisplay> recipeDisplays = recipe.display();
+            if (recipeDisplays.isEmpty()) {
+                return List.of();
+            }
+            List<CraftingDisplay> displays = new ArrayList<>(recipeDisplays.size());
+            for (RecipeDisplay d : recipeDisplays) {
+                if (d instanceof ShapedCraftingRecipeDisplay display) {
+                    displays.add(new ClientsidedCraftingDisplay.Shaped(display, Optional.empty()));
+                } else if (d instanceof ShapelessCraftingRecipeDisplay display) {
+                    displays.add(new ClientsidedCraftingDisplay.Shapeless(display, Optional.empty()));
+                }
+            }
+            return displays;
+        }
+        
+        return List.of();
     }
     
     @Override

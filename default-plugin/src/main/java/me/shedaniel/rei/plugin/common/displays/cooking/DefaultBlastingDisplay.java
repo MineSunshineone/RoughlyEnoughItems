@@ -36,7 +36,7 @@ import java.util.List;
 import java.util.Optional;
 
 public class DefaultBlastingDisplay extends DefaultCookingDisplay {
-    public static DisplaySerializer<DefaultSmokingDisplay> SERIALIZER = serializer(DefaultSmokingDisplay::new);
+    public static DisplaySerializer<DefaultBlastingDisplay> SERIALIZER = serializer(DefaultBlastingDisplay::new);
     
     public DefaultBlastingDisplay(RecipeHolder<BlastingRecipe> recipe) {
         super(recipe);

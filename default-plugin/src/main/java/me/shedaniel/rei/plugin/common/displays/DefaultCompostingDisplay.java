@@ -80,15 +80,14 @@ public class DefaultCompostingDisplay extends BasicDisplay {
     }
     
     public DefaultCompostingDisplay(List<EntryIngredient> inputs, List<EntryIngredient> outputs) {
-        super(inputs, outputs);
-        this.page = pages++;
+        this(inputs, outputs, 0);
     }
     
     @ApiStatus.Internal
     public DefaultCompostingDisplay(List<EntryIngredient> inputs, List<EntryIngredient> outputs, int page) {
         super(inputs, outputs);
         this.page = page;
-        if (pages <= page) pages = page + 1;
+        pages = page == 0 ? 1 : Math.max(pages, page + 1);
     }
     
     public int getPage() {

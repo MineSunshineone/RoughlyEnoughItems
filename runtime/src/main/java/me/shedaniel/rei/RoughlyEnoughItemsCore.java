@@ -27,7 +27,6 @@ import com.google.common.collect.ImmutableList;
 import dev.architectury.event.events.common.LifecycleEvent;
 import dev.architectury.platform.Mod;
 import dev.architectury.platform.Platform;
-import dev.architectury.registry.ReloadListenerRegistry;
 import dev.architectury.utils.Env;
 import dev.architectury.utils.EnvExecutor;
 import dev.architectury.utils.GameInstance;
@@ -61,8 +60,6 @@ import me.shedaniel.rei.impl.init.PluginDetector;
 import me.shedaniel.rei.impl.init.PrimitivePlatformAdapter;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.resources.Identifier;
-import net.minecraft.server.packs.PackType;
-import net.minecraft.util.Unit;
 import net.minecraft.world.item.crafting.Ingredient;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
@@ -71,6 +68,7 @@ import org.jetbrains.annotations.ApiStatus;
 import java.util.Comparator;
 import java.util.Optional;
 import java.util.ServiceLoader;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -113,6 +111,9 @@ public class RoughlyEnoughItemsCore {
     )), message -> "[REI] " + message);
     public static final PerformanceLogger PERFORMANCE_LOGGER = new PerformanceLoggerImpl();
     private static final ServiceLoader<PluginDetector> PLUGIN_DETECTOR_LOADER = ServiceLoader.load(PluginDetector.class);
+    private static final AtomicBoolean RELOADING_SERVER_DISPLAYS = new AtomicBoolean(false);
+    private static volatile Object lastReloadedRecipeManager;
+    private static volatile long lastServerReloadTime;
     
     private static <T> T make(T object, Consumer<T> consumer) {
         consumer.accept(object);
@@ -165,14 +166,33 @@ public class RoughlyEnoughItemsCore {
         
         if (Platform.getEnvironment() == Env.SERVER) {
             LifecycleEvent.SERVER_STARTED.register(server -> {
-                ReloadManagerImpl.reloadPlugins(null, ReloadInterruptionContext.ofNever());
+                reloadServerDisplays();
             });
-            ReloadListenerRegistry.register(PackType.SERVER_DATA, (sharedState, executor, preparationBarrier, executor2) -> {
-                return preparationBarrier.wait(Unit.INSTANCE).thenRunAsync(() -> {
-                    if (GameInstance.getServer() == null) return;
-                    ReloadManagerImpl.reloadPlugins(null, ReloadInterruptionContext.ofNever());
-                }, executor2);
-            }, Identifier.fromNamespaceAndPath("roughlyenoughitems", "reload_plugins"));
+            LifecycleEvent.SERVER_STOPPED.register(server -> {
+                lastReloadedRecipeManager = null;
+                lastServerReloadTime = 0L;
+            });
+        }
+    }
+    
+    public static void reloadServerDisplays() {
+        if (Platform.getEnvironment() != Env.SERVER) return;
+        var server = GameInstance.getServer();
+        if (server == null) return;
+        Object recipeManager = server.getRecipeManager();
+        long now = System.currentTimeMillis();
+        if (recipeManager == lastReloadedRecipeManager && now - lastServerReloadTime < 2000L) {
+            return;
+        }
+        if (!RELOADING_SERVER_DISPLAYS.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            lastReloadedRecipeManager = recipeManager;
+            lastServerReloadTime = now;
+            ReloadManagerImpl.reloadPlugins(null, ReloadInterruptionContext.ofNever());
+        } finally {
+            RELOADING_SERVER_DISPLAYS.set(false);
         }
     }
     

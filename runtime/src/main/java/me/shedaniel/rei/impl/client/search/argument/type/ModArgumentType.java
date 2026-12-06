@@ -36,12 +36,18 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
 
 @ApiStatus.Internal
 @Environment(EnvType.CLIENT)
 public final class ModArgumentType extends ArgumentType<Unit, ModArgumentType.@Nullable ModInfoPair> {
     public static final ModArgumentType INSTANCE = new ModArgumentType();
     private static final Style STYLE = Style.EMPTY.withColor(TextColor.fromRgb(0xffa8f3));
+    private static final ConcurrentHashMap<String, ModInfoPair> MOD_INFO_CACHE = new ConcurrentHashMap<>();
+    
+    public static void clearCache() {
+        MOD_INFO_CACHE.clear();
+    }
     
     @Override
     public String getName() {
@@ -63,19 +69,19 @@ public final class ModArgumentType extends ArgumentType<Unit, ModArgumentType.@N
     @Nullable
     public ModInfoPair cacheData(EntryStack<?> stack) {
         String containingNs = stack.getContainingNamespace();
-        return containingNs != null ? new ModInfoPair(
-                containingNs,
-                null
-        ) : ModInfoPair.EMPTY;
+        if (containingNs == null) return ModInfoPair.EMPTY;
+        return MOD_INFO_CACHE.computeIfAbsent(containingNs, modId -> new ModInfoPair(
+                modId,
+                ClientHelper.getInstance().getModFromModId(modId).toLowerCase(Locale.ROOT)
+        ));
     }
     
     @Override
     public void matches(@Nullable ModInfoPair pair, EntryStack<?> stack, Unit filterData, ResultSink sink) {
-        if (pair.modId == null || sink.testString(pair.modId)) return;
-        if (pair.modName == null) {
-            pair.modName = ClientHelper.getInstance().getModFromModId(pair.modId).toLowerCase(Locale.ROOT);
+        if (pair == null || pair.modId == null || sink.testString(pair.modId)) return;
+        if (pair.modName != null) {
+            sink.testString(pair.modName);
         }
-        sink.testString(pair.modName);
     }
     
     @Override
@@ -93,7 +99,7 @@ public final class ModArgumentType extends ArgumentType<Unit, ModArgumentType.@N
         @Nullable
         private final String modId;
         @Nullable
-        private String modName;
+        private final String modName;
         
         public ModInfoPair(@Nullable String modId, @Nullable String modName) {
             this.modId = modId;

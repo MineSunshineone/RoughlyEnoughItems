@@ -21,6 +21,7 @@ accessible field net/minecraft/client/gui/GuiGraphicsExtractor minecraft Lnet/mi
 accessible field net/minecraft/client/gui/GuiGraphicsExtractor guiRenderState Lnet/minecraft/client/renderer/state/gui/GuiRenderState;
 accessible field net/minecraft/client/gui/GuiGraphicsExtractor mouseX I
 accessible field net/minecraft/client/gui/GuiGraphicsExtractor mouseY I
+accessible method net/minecraft/client/gui/GuiGraphicsExtractor <init> (Lnet/minecraft/client/Minecraft;Lorg/joml/Matrix3x2fStack;Lnet/minecraft/client/renderer/state/gui/GuiRenderState;II)V
 accessible field net/minecraft/client/gui/GuiGraphicsExtractor scissorStack Lnet/minecraft/client/gui/GuiGraphicsExtractor$ScissorStack;
 mutable field net/minecraft/client/gui/GuiGraphicsExtractor scissorStack Lnet/minecraft/client/gui/GuiGraphicsExtractor$ScissorStack;
 accessible method net/minecraft/client/gui/GuiGraphicsExtractor innerBlit (Lcom/mojang/renderpearl/api/pipeline/RenderPipeline;Lcom/mojang/renderpearl/api/textures/GpuTextureView;Lcom/mojang/renderpearl/api/textures/GpuSampler;IIIIFFFFI)V
@@ -43,3 +44,5 @@ accessible field net/minecraft/world/level/levelgen/blockpredicates/MatchingBloc
 accessible field net/minecraft/world/level/levelgen/blockpredicates/MatchingBlockTagPredicate tag Lnet/minecraft/tags/TagKey;
 accessible field net/minecraft/world/level/levelgen/blockpredicates/StateTestingPredicate offset Lnet/minecraft/core/Vec3i;
 accessible field net/minecraft/world/level/levelgen/blockpredicates/CombiningPredicate predicates Ljava/util/List;
+accessible method net/minecraft/core/HolderSet$Named <init> (Lnet/minecraft/core/HolderOwner;Lnet/minecraft/tags/TagKey;)V
+accessible method net/minecraft/core/HolderSet$Named bind (Ljava/util/List;)V

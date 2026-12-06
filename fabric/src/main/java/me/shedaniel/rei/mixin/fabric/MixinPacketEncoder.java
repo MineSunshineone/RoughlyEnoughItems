@@ -46,11 +46,13 @@ public class MixinPacketEncoder {
             MinecraftServer server = GameInstance.getServer();
             String issue = "REI: Server failed to synchronize recipe data with the client! " +
                            "Please check the server console log for errors, this breaks REI and vanilla recipe books!";
-            server.execute(() -> {
-                for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-                    player.sendSystemMessage(Component.literal(issue).withStyle(ChatFormatting.RED));
-                }
-            });
+            if (server != null) {
+                server.execute(() -> {
+                    for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                        player.sendSystemMessage(Component.literal(issue).withStyle(ChatFormatting.RED));
+                    }
+                });
+            }
             System.out.println(issue);
         }
     }

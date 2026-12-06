@@ -71,7 +71,7 @@ public abstract class OptionEntriesScreen extends me.shedaniel.rei.impl.client.g
             int width = Minecraft.getInstance().font.width(doneText);
             addRenderableWidget(new Button.Plain(this.width - 4 - width - 10, 4, width + 10, 20, doneText, button -> {
                 save();
-                minecraft.setScreenAndShow(parent);
+                minecraft.gui.setScreen(parent);
             }, Supplier::get) {});
         }
         listWidget = addWidget(new ListWidget(minecraft, width, height, 30, height));
@@ -80,7 +80,7 @@ public abstract class OptionEntriesScreen extends me.shedaniel.rei.impl.client.g
     
     @Override
     public void onClose() {
-        this.minecraft.setScreenAndShow(parent);
+        this.minecraft.gui.setScreen(parent);
     }
     
     public abstract void addEntries(Consumer<ListEntry> entryConsumer);

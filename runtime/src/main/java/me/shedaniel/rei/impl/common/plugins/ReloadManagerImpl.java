@@ -62,12 +62,13 @@ public class ReloadManagerImpl {
     private static final List<Task> RELOAD_TASKS = new CopyOnWriteArrayList<>();
     
     private static class Task {
-        private final Future<?> future;
-        private boolean interrupted = false;
-        private boolean completed = false;
+        private volatile Future<?> future;
+        private volatile boolean interrupted = false;
+        private volatile boolean completed = false;
         
-        public Task(Future<?> future) {
-            this.future = future;
+        public boolean isRunning() {
+            Future<?> f = this.future;
+            return !this.completed || (f != null && !f.isDone());
         }
     }
     
@@ -99,11 +100,11 @@ public class ReloadManagerImpl {
     }
     
     public static int countRunningReloadTasks() {
-        return CollectionUtils.sumInt(RELOAD_TASKS, task -> !task.future.isDone() || !task.completed ? 1 : 0);
+        return CollectionUtils.sumInt(RELOAD_TASKS, task -> task.isRunning() ? 1 : 0);
     }
     
     public static int countUninterruptedRunningReloadTasks() {
-        return CollectionUtils.sumInt(RELOAD_TASKS, task -> !task.interrupted && (!task.future.isDone() || !task.completed) ? 1 : 0);
+        return CollectionUtils.sumInt(RELOAD_TASKS, task -> !task.interrupted && task.isRunning() ? 1 : 0);
     }
     
     public static void reloadPlugins(@Nullable ReloadStage start, ReloadInterruptionContext interruptionContext) {
@@ -118,18 +119,14 @@ public class ReloadManagerImpl {
                 InternalLogger.getInstance().warn("Found %d existing reload task(s) after trying to terminate them!", RELOAD_TASKS.size());
             }
             
-            Task[] task = new Task[1];
-            Future<?> future = CompletableFuture.runAsync(() -> reloadPlugins0(start, () -> interruptionContext.isInterrupted() || (task[0] != null && task[0].interrupted)), executor())
+            Task task = new Task();
+            RELOAD_TASKS.add(task);
+            task.future = CompletableFuture.runAsync(() -> reloadPlugins0(start, () -> interruptionContext.isInterrupted() || task.interrupted), executor())
                     .whenComplete((unused, throwable) -> {
-                        // Remove the future from the list of futures
-                        if (task[0] != null) {
-                            task[0].completed = true;
-                            RELOAD_TASKS.remove(task[0]);
-                            task[0] = null;
-                        }
+                        // Remove the task from the list of tasks
+                        task.completed = true;
+                        RELOAD_TASKS.remove(task);
                     });
-            task[0] = new Task(future);
-            RELOAD_TASKS.add(task[0]);
         } else {
             reloadPlugins0(start, interruptionContext);
         }
@@ -189,7 +186,10 @@ public class ReloadManagerImpl {
             if (System.currentTimeMillis() - startTerminateTime > 5000) {
                 InternalLogger.getInstance().error("Took too long to terminate reload tasks (over 5 seconds)! Now forcefully terminating them!");
                 for (Task task : RELOAD_TASKS) {
-                    task.future.cancel(Platform.isFabric());
+                    Future<?> future = task.future;
+                    if (future != null) {
+                        future.cancel(Platform.isFabric());
+                    }
                 }
                 break;
             }

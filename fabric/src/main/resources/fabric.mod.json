@@ -23,6 +23,9 @@
       "me.shedaniel.rei.fabric.RoughlyEnoughItemsFabric",
         "me.shedaniel.rei.impl.init.RoughlyEnoughItemsInitializer::onInitializeClient"
     ],
+    "server": [
+      "me.shedaniel.rei.fabric.RoughlyEnoughItemsFabricServer"
+    ],
     "rei_common": [
       "me.shedaniel.rei.plugin.common.DefaultPlugin",
       "me.shedaniel.rei.plugin.common.runtime.DefaultRuntimePlugin"
@@ -121,6 +124,7 @@
     "minecraft": "~26.3",
     "java": ">=25",
     "fabric-api": "*",
-    "architectury": ">=22.0.0"
+    "architectury": ">=22.0.0",
+    "cloth-config": ">=26.3.0"
   }
 }

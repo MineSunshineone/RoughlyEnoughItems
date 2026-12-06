@@ -41,9 +41,12 @@ public class CollapsedEntriesBorderRenderer {
     private static final int LEFT_O = 0b110;
     private static final int RIGHT_O = 0b111;
     
+    private final LongSet edgeSet = new LongOpenHashSet();
+    private final LongList toRemove = new LongArrayList();
+    
     public void render(GuiGraphics graphics, Iterable<EntryListStackEntry> entries, Object2IntMap<CollapsedStack> collapsedStackIndicesGlobal) {
         if (collapsedStackIndicesGlobal.isEmpty()) return;
-        LongSet edgeSet = new LongOpenHashSet();
+        if (!edgeSet.isEmpty()) edgeSet.clear();
         int entrySize = entrySize();
         // bit 0-1: direction
         // bit 2 occupied: has edge
@@ -51,9 +54,10 @@ public class CollapsedEntriesBorderRenderer {
         // bit 15-30: y
         // bit 31-46: x
         for (EntryListStackEntry entry : entries) {
-            if (entry.getCollapsedStack() != null && entry.getCollapsedStack().isExpanded()) {
+            CollapsedStack collapsedStack = entry.getCollapsedStack();
+            if (collapsedStack != null && collapsedStack.isExpanded()) {
                 Rectangle entryBounds = entry.getBounds();
-                int collapsedStackIndices = collapsedStackIndicesGlobal.getInt(entry.getCollapsedStack());
+                int collapsedStackIndices = collapsedStackIndicesGlobal.getInt(collapsedStack);
                 long base = getPackedLong(entryBounds.getCenterX() + 100, entryBounds.getCenterY() + 100, collapsedStackIndices, 0, false);
                 if (!edgeSet.add(base | TOP)) edgeSet.add(base | TOP_O);
                 if (!edgeSet.add(base | BOTTOM)) edgeSet.add(base | BOTTOM_O);
@@ -86,8 +90,10 @@ public class CollapsedEntriesBorderRenderer {
             }
         }
         
+        if (edgeSet.isEmpty()) return;
+        
+        if (!toRemove.isEmpty()) toRemove.clear();
         LongIterator iterator = edgeSet.iterator();
-        LongList toRemove = new LongArrayList();
         while (iterator.hasNext()) {
             long l = iterator.nextLong();
             if ((l & 0b100) != 0) {
@@ -96,54 +102,59 @@ public class CollapsedEntriesBorderRenderer {
             }
         }
         edgeSet.removeAll(toRemove);
+        toRemove.clear();
+        if (edgeSet.isEmpty()) return;
     
         graphics.pose().pushMatrix();
-        graphics.pose().translate(-100, -100);
-        
-        iterator = edgeSet.iterator();
-        while (iterator.hasNext()) {
-            long l = iterator.nextLong();
-            int x = (int) (l >> 31);
-            int y = (int) ((l >> 15) & 0xFFFF);
-            int collapsedStackIndices = (int) ((l >> 3) & 0b111111111111);
-            int x1 = x - entrySize / 2;
-            int y1 = y - entrySize / 2;
-            int x2 = x1 + entrySize;
-            int y2 = y1 + entrySize;
-            int direction = (int) (l & RIGHT);
-            switch (direction) {
-                case 0 -> { // top
-                    int fStart = edgeSet.contains(shiftLongX(l, -entrySize)) || edgeSet.contains(withDirD(l, LEFT, false)) ? 0 : 1;
-                    int fEnd = edgeSet.contains(shiftLongX(l, entrySize)) || edgeSet.contains(withDirD(l, RIGHT, false)) ? 0 : 1;
-                    if (fStart == 1 && edgeSet.contains(getPackedLong(x - entrySize, y - entrySize, collapsedStackIndices, RIGHT, false))) fStart = -1;
-                    if (fEnd == 1 && edgeSet.contains(getPackedLong(x + entrySize, y - entrySize, collapsedStackIndices, LEFT, false))) fEnd = -1;
-                    graphics.fillGradient(x1 + fStart, y1, x2 - fEnd, y1 + 1, 0x67FFFFFF, 0x67FFFFFF);
-                }
-                case 1 -> { // bottom
-                    int fStart = edgeSet.contains(shiftLongX(l, -entrySize)) || edgeSet.contains(withDirD(l, LEFT, false)) ? 0 : 1;
-                    int fEnd = edgeSet.contains(shiftLongX(l, entrySize)) || edgeSet.contains(withDirD(l, RIGHT, false)) ? 0 : 1;
-                    if (fStart == 1 && edgeSet.contains(getPackedLong(x - entrySize, y + entrySize, collapsedStackIndices, RIGHT, false))) fStart = -1;
-                    if (fEnd == 1 && edgeSet.contains(getPackedLong(x + entrySize, y + entrySize, collapsedStackIndices, LEFT, false))) fEnd = -1;
-                    graphics.fillGradient(x1 + fStart, y2 - 1, x2 - fEnd, y2, 0x67FFFFFF, 0x67FFFFFF);
-                }
-                case 2 -> { // left
-                    int fStart = edgeSet.contains(shiftLongY(l, -entrySize)) ? 0 : 1;
-                    int fEnd = edgeSet.contains(shiftLongY(l, entrySize)) ? 0 : 1;
-                    if (fStart == 1 && edgeSet.contains(getPackedLong(x - entrySize, y - entrySize, collapsedStackIndices, BOTTOM, false))) fStart = 0;
-                    if (fEnd == 1 && edgeSet.contains(getPackedLong(x - entrySize, y + entrySize, collapsedStackIndices, TOP, false))) fEnd = 0;
-                    graphics.fillGradient(x1, y1 + fStart, x1 + 1, y2 - fEnd, 0x67FFFFFF, 0x67FFFFFF);
-                }
-                case 3 -> { // right
-                    int fStart = edgeSet.contains(shiftLongY(l, -entrySize)) ? 0 : 1;
-                    int fEnd = edgeSet.contains(shiftLongY(l, entrySize)) ? 0 : 1;
-                    if (fStart == 1 && edgeSet.contains(getPackedLong(x + entrySize, y - entrySize, collapsedStackIndices, BOTTOM, false))) fStart = 0;
-                    if (fEnd == 1 && edgeSet.contains(getPackedLong(x + entrySize, y + entrySize, collapsedStackIndices, TOP, false))) fEnd = 0;
-                    graphics.fillGradient(x2 - 1, y1 + fStart, x2, y2 - fEnd, 0x67FFFFFF, 0x67FFFFFF);
+        try {
+            graphics.pose().translate(-100, -100);
+            
+            iterator = edgeSet.iterator();
+            while (iterator.hasNext()) {
+                long l = iterator.nextLong();
+                int x = (int) (l >> 31);
+                int y = (int) ((l >> 15) & 0xFFFF);
+                int collapsedStackIndices = (int) ((l >> 3) & 0b111111111111);
+                int x1 = x - entrySize / 2;
+                int y1 = y - entrySize / 2;
+                int x2 = x1 + entrySize;
+                int y2 = y1 + entrySize;
+                int direction = (int) (l & RIGHT);
+                switch (direction) {
+                    case 0 -> { // top
+                        int fStart = edgeSet.contains(shiftLongX(l, -entrySize)) || edgeSet.contains(withDirD(l, LEFT, false)) ? 0 : 1;
+                        int fEnd = edgeSet.contains(shiftLongX(l, entrySize)) || edgeSet.contains(withDirD(l, RIGHT, false)) ? 0 : 1;
+                        if (fStart == 1 && edgeSet.contains(getPackedLong(x - entrySize, y - entrySize, collapsedStackIndices, RIGHT, false))) fStart = -1;
+                        if (fEnd == 1 && edgeSet.contains(getPackedLong(x + entrySize, y - entrySize, collapsedStackIndices, LEFT, false))) fEnd = -1;
+                        graphics.fillGradient(x1 + fStart, y1, x2 - fEnd, y1 + 1, 0x67FFFFFF, 0x67FFFFFF);
+                    }
+                    case 1 -> { // bottom
+                        int fStart = edgeSet.contains(shiftLongX(l, -entrySize)) || edgeSet.contains(withDirD(l, LEFT, false)) ? 0 : 1;
+                        int fEnd = edgeSet.contains(shiftLongX(l, entrySize)) || edgeSet.contains(withDirD(l, RIGHT, false)) ? 0 : 1;
+                        if (fStart == 1 && edgeSet.contains(getPackedLong(x - entrySize, y + entrySize, collapsedStackIndices, RIGHT, false))) fStart = -1;
+                        if (fEnd == 1 && edgeSet.contains(getPackedLong(x + entrySize, y + entrySize, collapsedStackIndices, LEFT, false))) fEnd = -1;
+                        graphics.fillGradient(x1 + fStart, y2 - 1, x2 - fEnd, y2, 0x67FFFFFF, 0x67FFFFFF);
+                    }
+                    case 2 -> { // left
+                        int fStart = edgeSet.contains(shiftLongY(l, -entrySize)) ? 0 : 1;
+                        int fEnd = edgeSet.contains(shiftLongY(l, entrySize)) ? 0 : 1;
+                        if (fStart == 1 && edgeSet.contains(getPackedLong(x - entrySize, y - entrySize, collapsedStackIndices, BOTTOM, false))) fStart = 0;
+                        if (fEnd == 1 && edgeSet.contains(getPackedLong(x - entrySize, y + entrySize, collapsedStackIndices, TOP, false))) fEnd = 0;
+                        graphics.fillGradient(x1, y1 + fStart, x1 + 1, y2 - fEnd, 0x67FFFFFF, 0x67FFFFFF);
+                    }
+                    case 3 -> { // right
+                        int fStart = edgeSet.contains(shiftLongY(l, -entrySize)) ? 0 : 1;
+                        int fEnd = edgeSet.contains(shiftLongY(l, entrySize)) ? 0 : 1;
+                        if (fStart == 1 && edgeSet.contains(getPackedLong(x + entrySize, y - entrySize, collapsedStackIndices, BOTTOM, false))) fStart = 0;
+                        if (fEnd == 1 && edgeSet.contains(getPackedLong(x + entrySize, y + entrySize, collapsedStackIndices, TOP, false))) fEnd = 0;
+                        graphics.fillGradient(x2 - 1, y1 + fStart, x2, y2 - fEnd, 0x67FFFFFF, 0x67FFFFFF);
+                    }
                 }
             }
+        } finally {
+            graphics.pose().popMatrix();
+            edgeSet.clear();
         }
-    
-        graphics.pose().popMatrix();
     }
     
     private static long getPackedLong(int x, int y, int collapsedStackIndices, int direction, boolean occupied) {

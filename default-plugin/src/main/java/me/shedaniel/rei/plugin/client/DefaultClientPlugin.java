@@ -92,6 +92,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.tags.TagKey;
@@ -100,6 +101,7 @@ import net.minecraft.world.item.*;
 import net.minecraft.world.item.alchemy.Potion;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.component.BlockTransformers;
+import net.minecraft.world.item.component.CookingFuel;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.display.FurnaceRecipeDisplay;
 import net.minecraft.world.item.crafting.display.RecipeDisplayId;
@@ -125,8 +127,15 @@ import net.minecraft.world.level.levelgen.feature.stateproviders.RuleBasedStateP
 import net.minecraft.world.level.levelgen.feature.stateproviders.SimpleStateProvider;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.storage.loot.providers.number.ints.ConditionalValue;
+import net.minecraft.world.level.storage.loot.providers.number.ints.ConstantValue;
+import net.minecraft.world.level.storage.loot.providers.number.ints.ContextIntProvider;
+import net.minecraft.world.level.storage.loot.providers.number.ints.ContextIntProviders;
+import net.minecraft.world.level.storage.loot.providers.number.ints.Quotient;
+import net.minecraft.world.level.storage.loot.providers.number.ints.ResolvableInt;
 import org.apache.commons.lang3.tuple.Pair;
 import org.jetbrains.annotations.ApiStatus;
+import org.jetbrains.annotations.Nullable;
 
 import java.lang.reflect.InvocationTargetException;
 import java.util.*;
@@ -138,6 +147,26 @@ import java.util.stream.Stream;
 @Environment(EnvType.CLIENT)
 @ApiStatus.Internal
 public class DefaultClientPlugin implements REIClientPlugin, BuiltinClientPlugin {
+    private static final Map<ResourceKey<ContextIntProvider>, Integer> VANILLA_COOKING_TIMES = Map.ofEntries(
+            Map.entry(ContextIntProviders.COOKING_TIME_BAMBOO, 50),
+            Map.entry(ContextIntProviders.COOKING_TIME_WOOL_SLABS, 50),
+            Map.entry(ContextIntProviders.COOKING_TIME_WOOL_CARPETS, 67),
+            Map.entry(ContextIntProviders.COOKING_TIME_DRY_PLANTS, 100),
+            Map.entry(ContextIntProviders.COOKING_TIME_WOOD_ITEMS_EXTRA_SMALL, 100),
+            Map.entry(ContextIntProviders.COOKING_TIME_WOOL, 100),
+            Map.entry(ContextIntProviders.COOKING_TIME_WOOD_SLABS, 150),
+            Map.entry(ContextIntProviders.COOKING_TIME_WOOD_ITEMS_LARGE, 200),
+            Map.entry(ContextIntProviders.COOKING_TIME_ROOTS, 300),
+            Map.entry(ContextIntProviders.COOKING_TIME_WOOD_BLOCKS, 300),
+            Map.entry(ContextIntProviders.COOKING_TIME_WOOD_ITEMS_SMALL, 300),
+            Map.entry(ContextIntProviders.COOKING_TIME_HANGING_SIGNS, 800),
+            Map.entry(ContextIntProviders.COOKING_TIME_BOATS, 1200),
+            Map.entry(ContextIntProviders.COOKING_TIME_COAL, 1600),
+            Map.entry(ContextIntProviders.COOKING_TIME_BLAZE_ROD, 2400),
+            Map.entry(ContextIntProviders.COOKING_TIME_DRIED_KELP_BLOCK, 4001),
+            Map.entry(ContextIntProviders.COOKING_TIME_COAL_BLOCK, 16000),
+            Map.entry(ContextIntProviders.COOKING_TIME_LAVA_BUCKET, 20000)
+    );
     private static Boolean fluidEntriesAvailable;
 
     public DefaultClientPlugin() {
@@ -377,17 +406,33 @@ public class DefaultClientPlugin implements REIClientPlugin, BuiltinClientPlugin
                     
                     return null;
                 });
-        // TODO: Fuel
-//        for (Map.Entry<Item, Integer> entry : AbstractFurnaceBlockEntity.getFuel().entrySet()) {
-//            registry.add(new DefaultFuelDisplay(Collections.singletonList(EntryIngredients.of(entry.getKey())), Collections.emptyList(), entry.getValue()));
-//        }
+        HolderLookup.RegistryLookup<ContextIntProvider> contextIntProviders = null;
+        MinecraftServer singleplayerServer = Minecraft.getInstance().getSingleplayerServer();
+        if (singleplayerServer != null) {
+            contextIntProviders = singleplayerServer.reloadableRegistries().lookup().lookup(Registries.CONTEXT_INT_PROVIDER).orElse(null);
+        }
+        if (contextIntProviders == null) {
+            contextIntProviders = BasicDisplay.registryAccess().lookup(Registries.CONTEXT_INT_PROVIDER).orElse(null);
+        }
+        for (Item item : BuiltInRegistries.ITEM) {
+            CookingFuel fuel = item.components().get(DataComponents.COOKING_FUEL);
+            if (fuel == null) continue;
+            int burnTime = resolveFuelBurnTime(fuel, contextIntProviders);
+            if (burnTime > 0) {
+                registry.add(new DefaultFuelDisplay(Collections.singletonList(EntryIngredients.of(item)), Collections.emptyList(), burnTime));
+            }
+        }
         Iterator<List<EntryIngredient>> iterator = Iterators.partition(BuiltInRegistries.ITEM.stream().filter(item -> DefaultCompostingCategory.getCompostChance(item) > 0).sorted(Comparator.comparing(DefaultCompostingCategory::getCompostChance)).map(EntryIngredients::of).iterator(), 35);
+        int compostingPage = 0;
         while (iterator.hasNext()) {
             List<EntryIngredient> entries = iterator.next();
-            registry.add(new DefaultCompostingDisplay(entries, Collections.singletonList(EntryIngredients.of(new ItemStack(Items.BONE_MEAL)))));
+            registry.add(new DefaultCompostingDisplay(entries, Collections.singletonList(EntryIngredients.of(new ItemStack(Items.BONE_MEAL))), compostingPage++));
         }
         getTransformedBlocks(BlockTransformers.AXE).entrySet().stream().sorted(Comparator.comparing(b -> BuiltInRegistries.BLOCK.getKey(b.getKey()))).forEach(set -> {
             registry.add(new DefaultStrippingDisplay(EntryStacks.of(set.getKey()), EntryStacks.of(set.getValue())));
+        });
+        getTransformedBlocks(BlockTransformers.HOE).entrySet().stream().sorted(Comparator.comparing(b -> BuiltInRegistries.BLOCK.getKey(b.getKey()))).forEach(set -> {
+            registry.add(new DefaultTillingDisplay(EntryStacks.of(set.getKey()), EntryStacks.of(set.getValue())));
         });
         getTransformedBlocks(BlockTransformers.SHOVEL).entrySet().stream().sorted(Comparator.comparing(b -> BuiltInRegistries.BLOCK.getKey(b.getKey()))).forEach(set -> {
             registry.add(new DefaultPathingDisplay(EntryStacks.of(set.getKey()), EntryStacks.of(set.getValue())));
@@ -406,60 +451,70 @@ public class DefaultClientPlugin implements REIClientPlugin, BuiltinClientPlugin
         WeatheringCopper.PREVIOUS_BY_BLOCK.get().entrySet().stream().sorted(Comparator.comparing(b -> BuiltInRegistries.BLOCK.getKey(b.getKey()))).forEach(set -> {
             registry.add(new DefaultOxidationScrapingDisplay(EntryStacks.of(set.getKey()), EntryStacks.of(set.getValue())));
         });
-        for (Item item : BuiltInRegistries.ITEM) {
-            ItemStack stack = item.getDefaultInstance();
-            if (!stack.isDamageableItem()) continue;
-            if (item.components().has(DataComponents.REPAIRABLE)) {
-                Repairable repairable = item.components().get(DataComponents.REPAIRABLE);
-                EntryIngredient repairMaterialBase = EntryIngredients.ofItemsHolderSet(repairable.items());
-                if (repairMaterialBase.isEmpty()) continue;
-                
-                for (int[] i = {1}; i[0] <= 4; i[0]++) {
-                    ItemStack baseStack = item.getDefaultInstance();
-                    int toRepair = i[0] == 4 ? baseStack.getMaxDamage() : baseStack.getMaxDamage() / 4 * i[0];
-                    baseStack.setDamageValue(toRepair);
-                    EntryIngredient repairMaterial = repairMaterialBase.map(s -> {
-                        EntryStack<?> newStack = s.copy();
-                        newStack.<ItemStack>castValue().setCount(i[0]);
-                        return newStack;
-                    });
-                    Optional<Pair<ItemStack, Integer>> output = DefaultAnvilDisplay.calculateOutput(baseStack, repairMaterial.get(0).castValue());
-                    if (output.isEmpty()) continue;
-                    registry.add(new DefaultAnvilDisplay(List.of(EntryIngredients.of(baseStack), repairMaterial),
-                            Collections.singletonList(EntryIngredients.of(output.get().getLeft())), Optional.empty(), OptionalInt.of(output.get().getRight())));
+        DefaultAnvilDisplay.Calculator anvilCalculator = DefaultAnvilDisplay.Calculator.create();
+        if (anvilCalculator != null) {
+            for (Item item : BuiltInRegistries.ITEM) {
+                ItemStack stack = item.getDefaultInstance();
+                if (!stack.isDamageableItem()) continue;
+                if (item.components().has(DataComponents.REPAIRABLE)) {
+                    Repairable repairable = item.components().get(DataComponents.REPAIRABLE);
+                    EntryIngredient repairMaterialBase = EntryIngredients.ofItemsHolderSet(repairable.items());
+                    if (repairMaterialBase.isEmpty()) continue;
+                    
+                    for (int[] i = {1}; i[0] <= 4; i[0]++) {
+                        ItemStack baseStack = item.getDefaultInstance();
+                        int toRepair = i[0] == 4 ? baseStack.getMaxDamage() : baseStack.getMaxDamage() / 4 * i[0];
+                        baseStack.setDamageValue(toRepair);
+                        EntryIngredient repairMaterial = repairMaterialBase.map(s -> {
+                            EntryStack<?> newStack = s.copy();
+                            newStack.<ItemStack>castValue().setCount(i[0]);
+                            return newStack;
+                        });
+                        Optional<Pair<ItemStack, Integer>> output = anvilCalculator.calculateOutput(baseStack, repairMaterial.get(0).castValue());
+                        if (output.isEmpty()) continue;
+                        registry.add(new DefaultAnvilDisplay(List.of(EntryIngredients.of(baseStack), repairMaterial),
+                                Collections.singletonList(EntryIngredients.of(output.get().getLeft())), Optional.empty(), OptionalInt.of(output.get().getRight())));
+                    }
                 }
             }
-        }
-        List<Pair<EnchantmentInstance, ItemStack>> enchantmentBooks = BasicDisplay.registryAccess().lookup(Registries.ENCHANTMENT)
-                .stream()
-                .flatMap(HolderLookup::listElements)
-                .flatMap(holder -> {
-                    if (!holder.isBound()) return Stream.empty();
-                    Enchantment enchantment = holder.value();
-                    if (enchantment.getMaxLevel() - enchantment.getMinLevel() >= 10) {
-                        return IntStream.of(enchantment.getMinLevel(), enchantment.getMaxLevel())
-                                .mapToObj(lvl -> new EnchantmentInstance(holder, lvl));
-                    } else {
-                        return IntStream.rangeClosed(enchantment.getMinLevel(), enchantment.getMaxLevel())
-                                .mapToObj(lvl -> new EnchantmentInstance(holder, lvl));
-                    }
-                })
-                .map(instance -> {
-                    return Pair.of(instance, EnchantmentHelper.createBook(instance));
-                })
-                .toList();
-        EntryRegistry.getInstance().getEntryStacks().forEach(stack -> {
-            if (stack.getType() != VanillaEntryTypes.ITEM) return;
-            ItemStack itemStack = stack.castValue();
-            if (!itemStack.isEnchantable()) return;
-            for (Pair<EnchantmentInstance, ItemStack> pair : enchantmentBooks) {
-                if (!pair.getKey().enchantment().value().canEnchant(itemStack)) continue;
-                Optional<Pair<ItemStack, Integer>> output = DefaultAnvilDisplay.calculateOutput(itemStack, pair.getValue());
-                if (output.isEmpty()) continue;
-                registry.add(new DefaultAnvilDisplay(List.of(EntryIngredients.of(itemStack), EntryIngredients.of(pair.getValue())),
-                        Collections.singletonList(EntryIngredients.of(output.get().getLeft())), Optional.empty(), OptionalInt.of(output.get().getRight())));
+            record EnchantmentBook(Enchantment enchantment, ItemStack stack, EntryIngredient ingredient) {
             }
-        });
+            List<EnchantmentBook> enchantmentBooks = BasicDisplay.registryAccess().lookup(Registries.ENCHANTMENT)
+                    .stream()
+                    .flatMap(HolderLookup::listElements)
+                    .flatMap(holder -> {
+                        if (!holder.isBound()) return Stream.empty();
+                        Enchantment enchantment = holder.value();
+                        if (enchantment.getMaxLevel() - enchantment.getMinLevel() >= 10) {
+                            return IntStream.of(enchantment.getMinLevel(), enchantment.getMaxLevel())
+                                    .mapToObj(lvl -> new EnchantmentInstance(holder, lvl));
+                        } else {
+                            return IntStream.rangeClosed(enchantment.getMinLevel(), enchantment.getMaxLevel())
+                                    .mapToObj(lvl -> new EnchantmentInstance(holder, lvl));
+                        }
+                    })
+                    .map(instance -> {
+                        ItemStack book = EnchantmentHelper.createBook(instance);
+                        return new EnchantmentBook(instance.enchantment().value(), book, EntryIngredients.of(book));
+                    })
+                    .toList();
+            EntryRegistry.getInstance().getEntryStacks().forEach(stack -> {
+                if (stack.getType() != VanillaEntryTypes.ITEM) return;
+                ItemStack itemStack = stack.castValue();
+                if (!itemStack.isEnchantable()) return;
+                EntryIngredient itemIngredient = null;
+                for (EnchantmentBook book : enchantmentBooks) {
+                    if (!book.enchantment().canEnchant(itemStack)) continue;
+                    Optional<Pair<ItemStack, Integer>> output = anvilCalculator.calculateOutput(itemStack, book.stack());
+                    if (output.isEmpty()) continue;
+                    if (itemIngredient == null) {
+                        itemIngredient = EntryIngredients.of(itemStack);
+                    }
+                    registry.add(new DefaultAnvilDisplay(List.of(itemIngredient, book.ingredient()),
+                            Collections.singletonList(EntryIngredients.of(output.get().getLeft())), Optional.empty(), OptionalInt.of(output.get().getRight())));
+                }
+            });
+        }
         
         for (Registry<?> reg : BuiltInRegistries.REGISTRY) {
             reg.getTags().forEach(tagPair -> tagPair.unwrap().ifLeft(registry::add));
@@ -526,9 +581,42 @@ public class DefaultClientPlugin implements REIClientPlugin, BuiltinClientPlugin
         return -100;
     }
     
+    private static int resolveFuelBurnTime(CookingFuel fuel, @Nullable HolderLookup.RegistryLookup<ContextIntProvider> contextIntProviders) {
+        return switch (fuel.burnTime()) {
+            case ResolvableInt.Constant constant -> constant.value();
+            case ResolvableInt.Reference reference -> {
+                Integer vanilla = VANILLA_COOKING_TIMES.get(reference.key());
+                if (vanilla != null) yield vanilla;
+                if (contextIntProviders != null) {
+                    Optional<Holder.Reference<ContextIntProvider>> holder = contextIntProviders.get(reference.key());
+                    if (holder.isPresent()) {
+                        yield resolveStaticContextInt(holder.get().value(), 0);
+                    }
+                }
+                yield 0;
+            }
+        };
+    }
+    
+    private static int resolveStaticContextInt(ContextIntProvider provider, int depth) {
+        if (depth > 8) return 0;
+        return switch (provider) {
+            case ConstantValue constant -> constant.value();
+            case Quotient quotient -> {
+                if (!quotient.left().isBound() || !quotient.right().isBound()) yield 0;
+                int divisor = resolveStaticContextInt(quotient.right().value(), depth + 1);
+                yield divisor != 0 ? resolveStaticContextInt(quotient.left().value(), depth + 1) / divisor : 0;
+            }
+            case ConditionalValue conditional -> conditional.onFalse().isBound()
+                    ? resolveStaticContextInt(conditional.onFalse().value(), depth + 1)
+                    : 0;
+            default -> 0;
+        };
+    }
+    
     private static Map<Block, Block> getTransformedBlocks(ResourceKey<BlockTransformer> key) {
         Map<Block, Block> blocks = new LinkedHashMap<>();
-        BasicDisplay.registryAccess().lookupOrThrow(Registries.BLOCK_TRANSFORMER).get(key).ifPresent(holder -> {
+        BasicDisplay.registryAccess().lookup(Registries.BLOCK_TRANSFORMER).flatMap(registry -> registry.get(key)).ifPresent(holder -> {
             for (BlockTransformer.BlockTransformData data : holder.value().transforms()) {
                 if (data.particle() != BlockTransformer.TransformParticle.NONE || !(data.blockStateProvider().value() instanceof RuleBasedStateProvider provider)) continue;
                 for (RuleBasedStateProvider.Rule rule : provider.rules()) {
@@ -560,7 +648,7 @@ public class DefaultClientPlugin implements REIClientPlugin, BuiltinClientPlugin
                 }
             }
             case MatchingBlockTagPredicate matching when matching.offset.equals(Vec3i.ZERO) ->
-                    BasicDisplay.registryAccess().lookupOrThrow(Registries.BLOCK).get(matching.tag).ifPresent(set -> {
+                    BasicDisplay.registryAccess().lookup(Registries.BLOCK).flatMap(registry -> registry.get(matching.tag)).ifPresent(set -> {
                         for (Holder<Block> block : set) {
                             blocks.add(block.value());
                         }

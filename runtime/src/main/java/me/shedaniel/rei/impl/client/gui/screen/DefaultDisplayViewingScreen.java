@@ -131,7 +131,7 @@ public class DefaultDisplayViewingScreen extends AbstractDisplayViewingScreen {
             if (element.keyPressed(event))
                 return true;
         if (event.isEscape()) {
-            Minecraft.getInstance().setScreenAndShow(REIRuntime.getInstance().getPreviousScreen());
+            Minecraft.getInstance().gui.setScreen(REIRuntime.getInstance().getPreviousScreen());
             return true;
         }
         return super.keyPressed(event);
@@ -415,7 +415,7 @@ public class DefaultDisplayViewingScreen extends AbstractDisplayViewingScreen {
         for (TabWidget tab : getTabs()) {
             Rectangle bounds = tab.getBounds();
             if (bounds.contains(PointHelper.ofMouse())) {
-                minecraft.setScreenAndShow(new ConfirmScreen(confirmed -> {
+                minecraft.gui.setScreen(new ConfirmScreen(confirmed -> {
                     if (confirmed) {
                         for (DisplaySpec spec : categoryMap.getOrDefault(tab.category, Collections.emptyList())) {
                             Display display = spec.provideInternalDisplay();
@@ -445,7 +445,7 @@ public class DefaultDisplayViewingScreen extends AbstractDisplayViewingScreen {
                         }
                         ExportRecipeIdentifierToast.addToast(I18n.get("msg.rei.exported_recipe"), I18n.get("msg.rei.exported_recipe.desc"));
                     }
-                    minecraft.setScreenAndShow(null);
+                    minecraft.gui.setScreen(null);
                 }, Component.translatable("text.rei.ask_to_export", tab.categoryName),
                         Component.translatable("text.rei.ask_to_export.subtitle", categoryMap.getOrDefault(tab.category, Collections.emptyList()).size())));
             }
@@ -484,9 +484,9 @@ public class DefaultDisplayViewingScreen extends AbstractDisplayViewingScreen {
             return recipeBack.isEnabled();
         } else if (ConfigObject.getInstance().getPreviousScreenKeybind().matchesMouse(event.button())) {
             if (REIRuntimeImpl.getInstance().hasLastDisplayScreen()) {
-                minecraft.setScreenAndShow(REIRuntimeImpl.getInstance().getLastDisplayScreen());
+                minecraft.gui.setScreen(REIRuntimeImpl.getInstance().getLastDisplayScreen());
             } else {
-                minecraft.setScreenAndShow(REIRuntime.getInstance().getPreviousScreen());
+                minecraft.gui.setScreen(REIRuntime.getInstance().getPreviousScreen());
             }
             return true;
         }

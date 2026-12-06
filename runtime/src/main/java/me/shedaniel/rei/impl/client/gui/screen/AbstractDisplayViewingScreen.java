@@ -501,14 +501,14 @@ public abstract class AbstractDisplayViewingScreen extends REIScreen implements 
             return true;
         if (ConfigObject.getInstance().getPreviousScreenKeybind().matchesKey(event.key(), event.keycode())) {
             if (REIRuntimeImpl.getInstance().hasLastDisplayScreen()) {
-                minecraft.setScreenAndShow(REIRuntimeImpl.getInstance().getLastDisplayScreen());
+                minecraft.gui.setScreen(REIRuntimeImpl.getInstance().getLastDisplayScreen());
             } else {
-                minecraft.setScreenAndShow(REIRuntime.getInstance().getPreviousScreen());
+                minecraft.gui.setScreen(REIRuntime.getInstance().getPreviousScreen());
             }
             return true;
         }
         if (this.minecraft.options.keyInventory.matches(event)) {
-            Minecraft.getInstance().setScreenAndShow(REIRuntime.getInstance().getPreviousScreen());
+            Minecraft.getInstance().gui.setScreen(REIRuntime.getInstance().getPreviousScreen());
             return true;
         }
         return false;

@@ -165,7 +165,7 @@ public class FilteringScreen extends me.shedaniel.rei.impl.client.gui.screen.REI
         {
             Component backText = Component.literal("↩ ").append(Component.translatable("gui.back"));
             this.backButton = Button.builder(backText, button -> {
-                        minecraft.setScreenAndShow(parent);
+                        minecraft.gui.setScreen(parent);
                         this.parent = null;
                     })
                     .bounds(0, 0, Minecraft.getInstance().font.width(backText) + 10, 20)
@@ -176,7 +176,7 @@ public class FilteringScreen extends me.shedaniel.rei.impl.client.gui.screen.REI
     
     @Override
     public void onClose() {
-        this.minecraft.setScreenAndShow(parent);
+        this.minecraft.gui.setScreen(parent);
         this.parent = null;
     }
     

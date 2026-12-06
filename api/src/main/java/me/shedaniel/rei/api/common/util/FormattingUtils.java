@@ -27,7 +27,8 @@ public class FormattingUtils {
     private FormattingUtils() {}
     
     public static String stripFormatting(String string) {
-        StringBuilder builder = new StringBuilder();
+        if (string.indexOf('§') == -1) return string;
+        StringBuilder builder = new StringBuilder(string.length());
         boolean lastSpecial = false;
         for (char c : string.toCharArray()) {
             if (lastSpecial) {

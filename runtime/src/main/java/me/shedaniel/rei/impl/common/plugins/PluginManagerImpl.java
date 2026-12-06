@@ -49,6 +49,7 @@ import org.jetbrains.annotations.Nullable;
 import java.io.Closeable;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BiConsumer;
 
 @ApiStatus.Internal
@@ -57,8 +58,8 @@ public class PluginManagerImpl<P extends REIPlugin<?>> implements PluginManager<
     private final Map<Class<? extends Reloadable<P>>, Reloadable<? super P>> cache = new ConcurrentHashMap<>();
     private final Class<P> pluginClass;
     @Nullable
-    private ReloadStage reloading = null;
-    private final List<ReloadStage> observedStages = new ArrayList<>();
+    private volatile ReloadStage reloading = null;
+    private final List<ReloadStage> observedStages = new CopyOnWriteArrayList<>();
     private final List<REIPluginProvider<P>> plugins = new ArrayList<>();
     private final Stopwatch reloadStopwatch = Stopwatch.createUnstarted();
     private boolean forcedMainThread;
@@ -199,7 +200,9 @@ public class PluginManagerImpl<P extends REIPlugin<?>> implements PluginManager<
                                 queueExecution(runnable);
                             }
                         } finally {
-                            forceMainThreadStopwatch.stop();
+                            if (forceMainThreadStopwatch.isRunning()) {
+                                forceMainThreadStopwatch.stop();
+                            }
                         }
                     }
                 });
@@ -224,117 +227,135 @@ public class PluginManagerImpl<P extends REIPlugin<?>> implements PluginManager<
     @Override
     public void pre(PluginReloadContext context0) throws InterruptedException {
         this.reloading = context0.stage();
-        PluginReloadContext context = PluginReloadContext.of(context0.stage(), context0.interruptionContext().withJob(() -> this.reloading = null));
-        
-        List<PluginWrapper<P>> plugins = new ArrayList<>(getPluginWrapped().toList());
-        plugins.sort(Comparator.comparingDouble(PluginWrapper<P>::getPriority).reversed());
-        Collections.reverse(plugins);
-        InternalLogger.getInstance().debug("========================================");
-        InternalLogger.getInstance().debug(name(pluginClass) + " starting pre-reload for " + context.stage() + ".");
-        InternalLogger.getInstance().debug("Reloadables (%d):".formatted(reloadables.size()));
-        for (Reloadable<P> reloadable : reloadables) {
-            InternalLogger.getInstance().debug(" - " + name(reloadable.getClass()));
-        }
-        InternalLogger.getInstance().debug("Plugins (%d):".formatted(plugins.size()));
-        for (PluginWrapper<P> plugin : plugins) {
-            InternalLogger.getInstance().debug(" - (%.2f) ".formatted(plugin.getPriority()) + plugin.getPluginProviderName());
-        }
-        InternalLogger.getInstance().debug("========================================");
-        this.forcedMainThread = false;
-        this.forceMainThreadStopwatch.reset();
-        this.reloadStopwatch.reset().start();
-        this.observedStages.clear();
-        this.observedStages.add(context.stage());
-        try (SectionClosable preRegister = section(context, "pre-register/");
-             PerformanceLogger.Plugin perfLogger = RoughlyEnoughItemsCore.PERFORMANCE_LOGGER.stage("Pre Registration")) {
-            pluginSection(context, "pre-register/", plugins, null, (plugin, sink) -> {
-                try (PerformanceLogger.Plugin.Inner inner = perfLogger.plugin(new Pair<>(plugin.provider, plugin.plugin))) {
-                    sink.accept(false, () -> {
-                        ((REIPlugin<P>) plugin.plugin).preStage(this, context.stage());
-                    });
-                }
-            });
-        } catch (InterruptedException exception) {
-            throw exception;
-        } catch (Throwable throwable) {
-            InternalLogger.getInstance().throwException(new RuntimeException("Failed to run pre registration in stage [" + context.stage() + "]"));
-        }
-        try (SectionClosable preStageAll = section(context, "pre-stage/");
-             PerformanceLogger.Plugin perfLogger = RoughlyEnoughItemsCore.PERFORMANCE_LOGGER.stage("Pre Stage " + context.stage().name())) {
+        try {
+            PluginReloadContext context = PluginReloadContext.of(context0.stage(), context0.interruptionContext().withJob(() -> this.reloading = null));
+            
+            List<PluginWrapper<P>> plugins = new ArrayList<>(getPluginWrapped().toList());
+            plugins.sort(Comparator.comparingDouble(PluginWrapper<P>::getPriority).reversed());
+            Collections.reverse(plugins);
+            InternalLogger.getInstance().debug("========================================");
+            InternalLogger.getInstance().debug(name(pluginClass) + " starting pre-reload for " + context.stage() + ".");
+            InternalLogger.getInstance().debug("Reloadables (%d):".formatted(reloadables.size()));
             for (Reloadable<P> reloadable : reloadables) {
-                Class<?> reloadableClass = reloadable.getClass();
-                try (SectionClosable preStage = section(context, "pre-stage/" + name(reloadableClass) + "/");
-                     PerformanceLogger.Plugin.Inner inner = perfLogger.stage(name(reloadableClass))) {
-                    reloadable.preStage(context.stage());
-                } catch (Throwable throwable) {
-                    if (throwable instanceof InterruptedException) throw (InterruptedException) throwable;
-                    InternalLogger.getInstance().error("Failed to run pre registration task for reloadable [" + name(reloadableClass) + "] in stage [" + context.stage() + "]", throwable);
+                InternalLogger.getInstance().debug(" - " + name(reloadable.getClass()));
+            }
+            InternalLogger.getInstance().debug("Plugins (%d):".formatted(plugins.size()));
+            for (PluginWrapper<P> plugin : plugins) {
+                InternalLogger.getInstance().debug(" - (%.2f) ".formatted(plugin.getPriority()) + plugin.getPluginProviderName());
+            }
+            InternalLogger.getInstance().debug("========================================");
+            this.forcedMainThread = false;
+            this.forceMainThreadStopwatch.reset();
+            this.reloadStopwatch.reset().start();
+            this.observedStages.clear();
+            this.observedStages.add(context.stage());
+            try (SectionClosable preRegister = section(context, "pre-register/");
+                 PerformanceLogger.Plugin perfLogger = RoughlyEnoughItemsCore.PERFORMANCE_LOGGER.stage("Pre Registration")) {
+                pluginSection(context, "pre-register/", plugins, null, (plugin, sink) -> {
+                    try (PerformanceLogger.Plugin.Inner inner = perfLogger.plugin(new Pair<>(plugin.provider, plugin.plugin))) {
+                        sink.accept(false, () -> {
+                            ((REIPlugin<P>) plugin.plugin).preStage(this, context.stage());
+                        });
+                    }
+                });
+            } catch (InterruptedException exception) {
+                throw exception;
+            } catch (Throwable throwable) {
+                InternalLogger.getInstance().throwException(new RuntimeException("Failed to run pre registration in stage [" + context.stage() + "]"));
+            }
+            try (SectionClosable preStageAll = section(context, "pre-stage/");
+                 PerformanceLogger.Plugin perfLogger = RoughlyEnoughItemsCore.PERFORMANCE_LOGGER.stage("Pre Stage " + context.stage().name())) {
+                for (Reloadable<P> reloadable : reloadables) {
+                    Class<?> reloadableClass = reloadable.getClass();
+                    try (SectionClosable preStage = section(context, "pre-stage/" + name(reloadableClass) + "/");
+                         PerformanceLogger.Plugin.Inner inner = perfLogger.stage(name(reloadableClass))) {
+                        reloadable.preStage(context.stage());
+                    } catch (Throwable throwable) {
+                        if (throwable instanceof InterruptedException) throw (InterruptedException) throwable;
+                        InternalLogger.getInstance().error("Failed to run pre registration task for reloadable [" + name(reloadableClass) + "] in stage [" + context.stage() + "]", throwable);
+                    }
                 }
             }
+            if (this.reloadStopwatch.isRunning()) {
+                this.reloadStopwatch.stop();
+            }
+            InternalLogger.getInstance().debug("========================================");
+            InternalLogger.getInstance().debug(name(pluginClass) + " finished pre-reload for " + context.stage() + " in " + reloadStopwatch + ".");
+            InternalLogger.getInstance().debug("========================================");
+        } finally {
+            if (this.reloadStopwatch.isRunning()) {
+                this.reloadStopwatch.stop();
+            }
+            this.reloading = null;
         }
-        this.reloading = null;
-        this.reloadStopwatch.stop();
-        InternalLogger.getInstance().debug("========================================");
-        InternalLogger.getInstance().debug(name(pluginClass) + " finished pre-reload for " + context.stage() + " in " + reloadStopwatch + ".");
-        InternalLogger.getInstance().debug("========================================");
     }
     
     @Override
     public void post(PluginReloadContext context0) throws InterruptedException {
         this.reloading = context0.stage();
-        PluginReloadContext context = PluginReloadContext.of(context0.stage(), context0.interruptionContext().withJob(() -> this.reloading = null));
-        
-        List<PluginWrapper<P>> plugins = new ArrayList<>(getPluginWrapped().toList());
-        plugins.sort(Comparator.comparingDouble(PluginWrapper<P>::getPriority).reversed());
-        Collections.reverse(plugins);
-        InternalLogger.getInstance().debug("========================================");
-        InternalLogger.getInstance().debug(name(pluginClass) + " starting post-reload for " + context.stage() + ".");
-        InternalLogger.getInstance().debug("Reloadables (%d):".formatted(reloadables.size()));
-        for (Reloadable<P> reloadable : reloadables) {
-            InternalLogger.getInstance().debug(" - " + name(reloadable.getClass()));
-        }
-        InternalLogger.getInstance().debug("Plugins (%d):".formatted(plugins.size()));
-        for (PluginWrapper<P> plugin : plugins) {
-            InternalLogger.getInstance().debug(" - (%.2f) ".formatted(plugin.getPriority()) + plugin.getPluginProviderName());
-        }
-        InternalLogger.getInstance().debug("========================================");
-        this.reloadStopwatch.start();
-        Stopwatch postStopwatch = Stopwatch.createStarted();
-        try (SectionClosable postRegister = section(context, "post-register/");
-             PerformanceLogger.Plugin perfLogger = RoughlyEnoughItemsCore.PERFORMANCE_LOGGER.stage("Post Registration")) {
-            pluginSection(context, "post-register/", plugins, null, (plugin, sink) -> {
-                try (PerformanceLogger.Plugin.Inner inner = perfLogger.plugin(new Pair<>(plugin.provider, plugin.plugin))) {
-                    sink.accept(false, () -> {
-                        ((REIPlugin<P>) plugin.plugin).postStage(this, context.stage());
-                    });
-                }
-            });
-        } catch (Throwable throwable) {
-            if (throwable instanceof InterruptedException) throw (InterruptedException) throwable;
-            InternalLogger.getInstance().throwException(new RuntimeException("Failed to run post registration in stage [" + context.stage() + "]"));
-        }
-        try (SectionClosable postStageAll = section(context, "post-stage/");
-             PerformanceLogger.Plugin perfLogger = RoughlyEnoughItemsCore.PERFORMANCE_LOGGER.stage("Pre Stage " + context.stage().name())) {
+        try {
+            PluginReloadContext context = PluginReloadContext.of(context0.stage(), context0.interruptionContext().withJob(() -> this.reloading = null));
+            
+            List<PluginWrapper<P>> plugins = new ArrayList<>(getPluginWrapped().toList());
+            plugins.sort(Comparator.comparingDouble(PluginWrapper<P>::getPriority).reversed());
+            Collections.reverse(plugins);
+            InternalLogger.getInstance().debug("========================================");
+            InternalLogger.getInstance().debug(name(pluginClass) + " starting post-reload for " + context.stage() + ".");
+            InternalLogger.getInstance().debug("Reloadables (%d):".formatted(reloadables.size()));
             for (Reloadable<P> reloadable : reloadables) {
-                Class<?> reloadableClass = reloadable.getClass();
-                try (SectionClosable postStage = section(context, "post-stage/" + name(reloadableClass) + "/");
-                     PerformanceLogger.Plugin.Inner inner = perfLogger.stage(name(reloadableClass))) {
-                    reloadable.postStage(context.stage());
-                } catch (Throwable throwable) {
-                    if (throwable instanceof InterruptedException) throw (InterruptedException) throwable;
-                    InternalLogger.getInstance().error("Failed to run post registration task for reloadable [" + name(reloadableClass) + "] in stage [" + context.stage() + "]", throwable);
+                InternalLogger.getInstance().debug(" - " + name(reloadable.getClass()));
+            }
+            InternalLogger.getInstance().debug("Plugins (%d):".formatted(plugins.size()));
+            for (PluginWrapper<P> plugin : plugins) {
+                InternalLogger.getInstance().debug(" - (%.2f) ".formatted(plugin.getPriority()) + plugin.getPluginProviderName());
+            }
+            InternalLogger.getInstance().debug("========================================");
+            if (!this.reloadStopwatch.isRunning()) {
+                this.reloadStopwatch.start();
+            }
+            Stopwatch postStopwatch = Stopwatch.createStarted();
+            try (SectionClosable postRegister = section(context, "post-register/");
+                 PerformanceLogger.Plugin perfLogger = RoughlyEnoughItemsCore.PERFORMANCE_LOGGER.stage("Post Registration")) {
+                pluginSection(context, "post-register/", plugins, null, (plugin, sink) -> {
+                    try (PerformanceLogger.Plugin.Inner inner = perfLogger.plugin(new Pair<>(plugin.provider, plugin.plugin))) {
+                        sink.accept(false, () -> {
+                            ((REIPlugin<P>) plugin.plugin).postStage(this, context.stage());
+                        });
+                    }
+                });
+            } catch (Throwable throwable) {
+                if (throwable instanceof InterruptedException) throw (InterruptedException) throwable;
+                InternalLogger.getInstance().throwException(new RuntimeException("Failed to run post registration in stage [" + context.stage() + "]"));
+            }
+            try (SectionClosable postStageAll = section(context, "post-stage/");
+                 PerformanceLogger.Plugin perfLogger = RoughlyEnoughItemsCore.PERFORMANCE_LOGGER.stage("Pre Stage " + context.stage().name())) {
+                for (Reloadable<P> reloadable : reloadables) {
+                    Class<?> reloadableClass = reloadable.getClass();
+                    try (SectionClosable postStage = section(context, "post-stage/" + name(reloadableClass) + "/");
+                         PerformanceLogger.Plugin.Inner inner = perfLogger.stage(name(reloadableClass))) {
+                        reloadable.postStage(context.stage());
+                    } catch (Throwable throwable) {
+                        if (throwable instanceof InterruptedException) throw (InterruptedException) throwable;
+                        InternalLogger.getInstance().error("Failed to run post registration task for reloadable [" + name(reloadableClass) + "] in stage [" + context.stage() + "]", throwable);
+                    }
                 }
             }
+            if (this.reloadStopwatch.isRunning()) {
+                this.reloadStopwatch.stop();
+            }
+            postStopwatch.stop();
+            InternalLogger.getInstance().debug("========================================");
+            InternalLogger.getInstance().info(name(pluginClass) + " finished post-reload for " + context.stage() + " in " + postStopwatch + ", totaling " + reloadStopwatch + ".");
+            if (forcedMainThread) {
+                InternalLogger.getInstance().warn("Forcing plugins to run on main thread took " + forceMainThreadStopwatch);
+            }
+            InternalLogger.getInstance().debug("========================================");
+        } finally {
+            if (this.reloadStopwatch.isRunning()) {
+                this.reloadStopwatch.stop();
+            }
+            this.reloading = null;
         }
-        this.reloading = null;
-        this.reloadStopwatch.stop();
-        postStopwatch.stop();
-        InternalLogger.getInstance().debug("========================================");
-        InternalLogger.getInstance().info(name(pluginClass) + " finished post-reload for " + context.stage() + " in " + postStopwatch + ", totaling " + reloadStopwatch + ".");
-        if (forcedMainThread) {
-            InternalLogger.getInstance().warn("Forcing plugins to run on main thread took " + forceMainThreadStopwatch);
-        }
-        InternalLogger.getInstance().debug("========================================");
     }
     
     private static String name(Class<?> clazz) {
@@ -355,7 +376,9 @@ public class PluginManagerImpl<P extends REIPlugin<?>> implements PluginManager<
     @Override
     public void reload(PluginReloadContext context0) throws InterruptedException {
         try {
-            this.reloadStopwatch.start();
+            if (!this.reloadStopwatch.isRunning()) {
+                this.reloadStopwatch.start();
+            }
             Stopwatch reloadingStopwatch = Stopwatch.createStarted();
             this.reloading = context0.stage();
             PluginReloadContext context = PluginReloadContext.of(context0.stage(), context0.interruptionContext().withJob(() -> this.reloading = null));
@@ -469,7 +492,9 @@ public class PluginManagerImpl<P extends REIPlugin<?>> implements PluginManager<
                 }
             }
             
-            this.reloadStopwatch.stop();
+            if (this.reloadStopwatch.isRunning()) {
+                this.reloadStopwatch.stop();
+            }
             InternalLogger.getInstance().debug("========================================");
             InternalLogger.getInstance().debug(name(pluginClass) + " ended main-reload for " + context.stage() + " in " + reloadingStopwatch.stop() + ".");
             InternalLogger.getInstance().debug("========================================");
@@ -477,7 +502,10 @@ public class PluginManagerImpl<P extends REIPlugin<?>> implements PluginManager<
             if (throwable instanceof InterruptedException) throw (InterruptedException) throwable;
             InternalLogger.getInstance().error("Failed to run reload task in stage [" + context0.stage() + "]", throwable);
         } finally {
-            reloading = null;
+            if (this.reloadStopwatch.isRunning()) {
+                this.reloadStopwatch.stop();
+            }
+            this.reloading = null;
         }
     }
     

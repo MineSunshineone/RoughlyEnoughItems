@@ -198,7 +198,7 @@ public abstract class EntryListWidget extends WidgetWithBounds implements Overla
         
         debugger.render(graphics, bounds.x, bounds.y, delta);
         
-        if (containsChecked(mouseX, mouseY, false) && ClientHelper.getInstance().isCheating() && !(Minecraft.getInstance().gui.screen() instanceof DisplayScreen) && !minecraft.player.containerMenu.getCarried().isEmpty() && ClientHelperImpl.getInstance().canDeleteItems()) {
+        if (containsChecked(mouseX, mouseY, false) && ClientHelper.getInstance().isCheating() && !(Minecraft.getInstance().gui.screen() instanceof DisplayScreen) && minecraft.player != null && minecraft.player.containerMenu != null && !minecraft.player.containerMenu.getCarried().isEmpty() && ClientHelperImpl.getInstance().canDeleteItems()) {
             EntryStack<?> stack = EntryStacks.of(minecraft.player.containerMenu.getCarried().copy());
             if (stack.getType() != VanillaEntryTypes.ITEM) {
                 EntryStack<ItemStack> cheatsAs = stack.cheatsAs();
@@ -350,5 +350,9 @@ public abstract class EntryListWidget extends WidgetWithBounds implements Overla
     protected abstract List<EntryListStackEntry> getEntryWidgets();
     
     public void init(ScreenOverlayImpl overlay) {
+    }
+    
+    public void clearEntriesOnQuit() {
+        setCollapsedStacks(List.of());
     }
 }

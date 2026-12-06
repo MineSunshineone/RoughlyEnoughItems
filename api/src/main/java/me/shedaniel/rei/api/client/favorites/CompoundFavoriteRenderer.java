@@ -90,14 +90,20 @@ public class CompoundFavoriteRenderer implements Renderer {
     public void render(GuiGraphics graphics, Rectangle bounds, int mouseX, int mouseY, float delta) {
         updateAnimator(delta);
         graphics.enableScissor(bounds.x, bounds.y, bounds.getMaxX(), bounds.getMaxY());
-        graphics.pose().pushMatrix();
-        graphics.pose().translate(0, this.offset.floatValue() * -bounds.getHeight());
-        for (int i = 0; i < count; i++) {
-            renderers.apply(i).render(graphics, bounds, mouseX, mouseY, delta);
-            graphics.pose().translate(0, bounds.height);
+        try {
+            graphics.pose().pushMatrix();
+            try {
+                graphics.pose().translate(0, this.offset.floatValue() * -bounds.getHeight());
+                for (int i = 0; i < count; i++) {
+                    renderers.apply(i).render(graphics, bounds, mouseX, mouseY, delta);
+                    graphics.pose().translate(0, bounds.height);
+                }
+            } finally {
+                graphics.pose().popMatrix();
+            }
+        } finally {
+            graphics.disableScissor();
         }
-        graphics.pose().popMatrix();
-        graphics.disableScissor();
     }
     
     private void updateAnimator(float delta) {

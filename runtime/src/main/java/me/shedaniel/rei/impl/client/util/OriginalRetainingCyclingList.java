@@ -34,6 +34,8 @@ public class OriginalRetainingCyclingList<T> implements CyclingList.Mutable<T> {
     private final Supplier<T> empty;
     @Nullable
     private CyclingList<T> backing = null;
+    @Nullable
+    private SingleEntryCyclingList<T> singleBacking = null;
     private List<Consumer<CyclingList<T>>> listeners = List.of();
     
     public OriginalRetainingCyclingList(Supplier<T> empty) {
@@ -83,7 +85,13 @@ public class OriginalRetainingCyclingList<T> implements CyclingList.Mutable<T> {
         if (this.backing instanceof CyclingList.Mutable<T> mutable) {
             mutable.add(entry);
         } else if (this.backing == null) {
-            this.backing = CyclingList.of(List.of(entry), this.empty);
+            setSingle(entry);
+            return;
+        } else if (this.backing == this.singleBacking && this.singleBacking != null) {
+            CyclingList.Mutable<T> mutable = CyclingList.ofMutable(this.empty);
+            mutable.add(this.singleBacking.value);
+            mutable.add(entry);
+            this.backing = mutable;
         } else {
             CyclingList.Mutable<T> mutable = CyclingList.ofMutable(this.backing, this.empty);
             mutable.add(entry);
@@ -91,6 +99,37 @@ public class OriginalRetainingCyclingList<T> implements CyclingList.Mutable<T> {
         }
         
         notifyListeners();
+    }
+    
+    public boolean setSingle(T entry) {
+        if (this.backing == this.singleBacking && this.singleBacking != null && this.singleBacking.value == entry) {
+            return false;
+        }
+        if (this.singleBacking == null) {
+            this.singleBacking = new SingleEntryCyclingList<>(entry);
+        } else {
+            this.singleBacking.value = entry;
+        }
+        this.backing = this.singleBacking;
+        notifyListeners();
+        return true;
+    }
+    
+    public boolean setAll(List<T> entries) {
+        if (entries.isEmpty()) {
+            if (this.backing == null) return false;
+            clear();
+            return true;
+        }
+        if (entries.size() == 1) {
+            return setSingle(entries.get(0));
+        }
+        if (this.backing != null && !(this.backing instanceof CyclingList.Mutable<?>) && this.backing.get() == entries) {
+            return false;
+        }
+        this.backing = CyclingList.of(entries, this.empty);
+        notifyListeners();
+        return true;
     }
     
     @Override
@@ -121,6 +160,11 @@ public class OriginalRetainingCyclingList<T> implements CyclingList.Mutable<T> {
                 if (entries instanceof List<?> stacksAsList) list = (List<T>) entries;
                 else list = getListFromCollection(entries);
                 this.backing = CyclingList.of(list, this.empty);
+            } else if (this.backing == this.singleBacking && this.singleBacking != null) {
+                CyclingList.Mutable<T> mutable = CyclingList.ofMutable(this.empty);
+                mutable.add(this.singleBacking.value);
+                mutable.addAll(entries);
+                this.backing = mutable;
             } else {
                 CyclingList.Mutable<T> mutable = CyclingList.ofMutable(this.backing, this.empty);
                 mutable.addAll(entries);
@@ -199,6 +243,70 @@ public class OriginalRetainingCyclingList<T> implements CyclingList.Mutable<T> {
     private void notifyListeners() {
         for (Consumer<CyclingList<T>> listener : this.listeners) {
             listener.accept(this);
+        }
+    }
+    
+    private static final class SingleEntryCyclingList<T> implements CyclingList<T> {
+        T value;
+        private final List<T> listView = new AbstractList<>() {
+            @Override
+            public T get(int index) {
+                if (index != 0) throw new IndexOutOfBoundsException(index);
+                return value;
+            }
+            
+            @Override
+            public int size() {
+                return 1;
+            }
+        };
+        
+        SingleEntryCyclingList(T value) {
+            this.value = value;
+        }
+        
+        @Override
+        public T peek() {
+            return value;
+        }
+        
+        @Override
+        public T previous() {
+            return value;
+        }
+        
+        @Override
+        public int nextIndex() {
+            return 1;
+        }
+        
+        @Override
+        public int previousIndex() {
+            return -1;
+        }
+        
+        @Override
+        public T next() {
+            return value;
+        }
+        
+        @Override
+        public void resetToStart() {
+        }
+        
+        @Override
+        public int size() {
+            return 1;
+        }
+        
+        @Override
+        public int currentIndex() {
+            return 0;
+        }
+        
+        @Override
+        public List<T> get() {
+            return listView;
         }
     }
 }

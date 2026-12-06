@@ -103,7 +103,7 @@ public class ConfigOptionValueWidget {
         } else if (option.getEntry() instanceof OptionValueEntry.Configure<T>) {
             label.clickable().onClick($ -> {
                 ((OptionValueEntry.Configure<T>) option.getEntry()).configure(access, option, () -> {
-                    Minecraft.getInstance().setScreenAndShow((Screen) access);
+                    Minecraft.getInstance().gui.setScreen((Screen) access);
                     setText.accept(option.getEntry().getOption(access.get(option)));
                 });
             });

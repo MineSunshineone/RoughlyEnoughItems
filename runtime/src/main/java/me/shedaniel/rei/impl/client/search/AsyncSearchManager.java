@@ -62,6 +62,16 @@ public class AsyncSearchManager {
         this.last = null;
     }
     
+    public void clear() {
+        ExecutorTuple exec = this.executor;
+        if (exec != null) {
+            exec.future().cancel(Platform.isFabric());
+        }
+        this.executor = null;
+        this.last = null;
+        this.filter = null;
+    }
+    
     public record ExecutorTuple(SearchFilter filter,
                                  CompletableFuture<Map.Entry<List<HashedEntryStackWrapper>, SearchFilter>> future,
                                  Steps steps) {
@@ -102,7 +112,12 @@ public class AsyncSearchManager {
             }
             
             return result;
-        }, EXECUTOR_SERVICE), executor.steps)).future();
+        }, EXECUTOR_SERVICE).exceptionally(throwable -> {
+            if (!(throwable instanceof CancellationException) && !(throwable instanceof CompletionException && throwable.getCause() instanceof CancellationException)) {
+                InternalLogger.getInstance().error("Error while handling search results", throwable);
+            }
+            return new AbstractMap.SimpleImmutableEntry<>(List.of(), savedFilter);
+        }), executor.steps)).future();
     }
     
     public List<HashedEntryStackWrapper> getNow() {
@@ -207,6 +222,7 @@ public class AsyncSearchManager {
     }
     
     public boolean matches(EntryStack<?> stack) {
-        return filter.test(stack);
+        SearchFilter currentFilter = this.filter;
+        return currentFilter != null && currentFilter.test(stack);
     }
 }

@@ -26,6 +26,7 @@ package me.shedaniel.rei.impl.common.registry.displays;
 import com.google.common.base.Stopwatch;
 import com.google.common.base.Supplier;
 import com.google.common.base.Suppliers;
+import dev.architectury.event.events.common.LifecycleEvent;
 import dev.architectury.event.events.common.PlayerEvent;
 import dev.architectury.event.events.common.TickEvent;
 import dev.architectury.networking.NetworkManager;
@@ -56,7 +57,12 @@ import java.util.function.Function;
 public class ServerDisplayRegistryImpl extends AbstractDisplayRegistry<REICommonPlugin, ServerDisplayRegistryImpl.ServerDisplaysHolder> implements ServerDisplayRegistry, DisplayConsumerImpl {
     private static final Comparator<RecipeHolder<?>> RECIPE_COMPARATOR = Comparator.comparing((RecipeHolder<?> o) -> o.id().identifier().getNamespace()).thenComparing(o -> o.id().identifier().getPath());
     private final Object2LongMap<UUID> playerVersionMap = new Object2LongOpenHashMap<>();
-    private int reloadVersionHash = UUID.randomUUID().hashCode();
+    private int reloadVersionHash = nextReloadVersionHash();
+    
+    private static int nextReloadVersionHash() {
+        int hash = UUID.randomUUID().hashCode();
+        return hash == 0 ? 1 : hash;
+    }
     
     public ServerDisplayRegistryImpl() {
         super(ServerDisplaysHolder::new);
@@ -94,6 +100,9 @@ public class ServerDisplayRegistryImpl extends AbstractDisplayRegistry<REICommon
         PlayerEvent.PLAYER_QUIT.register(player -> {
             playerVersionMap.removeLong(player.getUUID());
         });
+        LifecycleEvent.SERVER_STOPPED.register(instance -> {
+            playerVersionMap.clear();
+        });
     }
     
     private void updatePlayers(RegistryAccess registryAccess, List<ServerPlayer> players) {
@@ -104,13 +113,17 @@ public class ServerDisplayRegistryImpl extends AbstractDisplayRegistry<REICommon
         };
         
         long version = this.currentVersion();
+        boolean emptyDisplays = isEmptyDisplays();
         for (ServerPlayer player : players) {
             long playerVersion = playerVersionMap.getLong(player.getUUID());
             
             // Check if the player has the same reload hash first
-            long playerReloadHash = playerVersion >>> 32;
+            int playerReloadHash = (int) (playerVersion >>> 32);
             playerVersionMap.put(player.getUUID(), version);
             if (playerReloadHash != reloadVersionHash) {
+                if (emptyDisplays && playerVersion == 0L) {
+                    continue;
+                }
                 InternalLogger.getInstance().debug("Player %s has outdated displays version %X [latest version: %X], sending reset packet request.", player.getGameProfile().name(), playerVersion, version);
                 for (Packet<?> packet : resetPacket.get()) {
                     player.connection.send(packet);
@@ -136,13 +149,23 @@ public class ServerDisplayRegistryImpl extends AbstractDisplayRegistry<REICommon
         }
     }
     
+    private boolean isEmptyDisplays() {
+        List<Set<Display>> displays = holder().displaysByVersion;
+        if (displays.isEmpty()) return true;
+        for (Set<Display> set : displays) {
+            if (!set.isEmpty()) return false;
+        }
+        return true;
+    }
+    
     private List<Packet<?>> getResetPackets(RegistryAccess registryAccess) {
         List<Set<Display>> displays = holder().displaysByVersion;
-        if (displays.isEmpty() || (displays.size() == 1 && displays.get(0).isEmpty())) {
-            return List.of();
+        List<Packet<?>> packets = new ArrayList<>();
+        if (isEmptyDisplays()) {
+            NetworkManager.collectPackets(packets::add, NetworkManager.s2c(), new DisplaySyncPacket(DisplaySyncPacket.SyncType.SET, Collections.emptyList(), currentVersion()), registryAccess);
+            return packets;
         }
         
-        List<Packet<?>> packets = new ArrayList<>();
         NetworkManager.collectPackets(packets::add, NetworkManager.s2c(), new DisplaySyncPacket(DisplaySyncPacket.SyncType.SET, new AbstractCollection<>() {
             @Override
             public Iterator<Display> iterator() {
@@ -180,12 +203,12 @@ public class ServerDisplayRegistryImpl extends AbstractDisplayRegistry<REICommon
     
     @Override
     public void startReload() {
-        this.reloadVersionHash = UUID.randomUUID().hashCode();
+        this.reloadVersionHash = nextReloadVersionHash();
         super.startReload();
     }
     
     private long currentVersion() {
-        return ((long) this.reloadVersionHash) << 32 | this.holder().displaysByVersion.size();
+        return ((long) this.reloadVersionHash) << 32 | (this.holder().displaysByVersion.size() & 0xFFFFFFFFL);
     }
     
     @Override

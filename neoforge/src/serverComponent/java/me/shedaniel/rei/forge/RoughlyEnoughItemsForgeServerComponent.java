@@ -23,12 +23,16 @@
 
 package me.shedaniel.rei.forge;
 
+import me.shedaniel.rei.RoughlyEnoughItemsCore;
+import me.shedaniel.rei.RoughlyEnoughItemsState;
 import me.shedaniel.rei.impl.init.RoughlyEnoughItemsInitializer;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLEnvironment;
+import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.data.loading.DatagenModLoader;
+import net.neoforged.neoforge.event.OnDatapackSyncEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -46,6 +50,13 @@ public class RoughlyEnoughItemsForgeServerComponent {
                 System.exit(1);
             } else {
                 RoughlyEnoughItemsInitializer.onInitialize();
+                if (RoughlyEnoughItemsState.getErrors().isEmpty()) {
+                    NeoForge.EVENT_BUS.addListener(OnDatapackSyncEvent.class, event -> {
+                        if (event.getPlayer() == null) {
+                            RoughlyEnoughItemsCore.reloadServerDisplays();
+                        }
+                    });
+                }
             }
         }
     }

@@ -137,6 +137,9 @@ public class RoughlyEnoughItemsNetwork {
             ServerPlayer player = (ServerPlayer) context.getPlayer();
             CategoryIdentifier<Display> category = CategoryIdentifier.of(payload.category());
             AbstractContainerMenu container = player.containerMenu;
+            if (container == null || !container.stillValid(player)) {
+                return;
+            }
             InventoryMenu playerContainer = player.inventoryMenu;
             try {
                 boolean shift = payload.shift();
@@ -154,9 +157,11 @@ public class RoughlyEnoughItemsNetwork {
                         return;
                     }
                 } catch (IllegalStateException e) {
-                    player.sendSystemMessage(Component.translatable(e.getMessage()).withStyle(ChatFormatting.RED));
+                    String message = e.getMessage();
+                    player.sendSystemMessage(Component.translatable(message != null ? message : "error.rei.internal.error").withStyle(ChatFormatting.RED));
                 } catch (Exception e) {
-                    player.sendSystemMessage(Component.translatable("error.rei.internal.error", e.getMessage()).withStyle(ChatFormatting.RED));
+                    String message = e.getMessage();
+                    player.sendSystemMessage(Component.translatable("error.rei.internal.error", message != null ? message : e.getClass().getSimpleName()).withStyle(ChatFormatting.RED));
                     e.printStackTrace();
                 }
             } catch (Exception e) {
@@ -173,7 +178,9 @@ public class RoughlyEnoughItemsNetwork {
     private static List<SlotAccessor> readSlots(AbstractContainerMenu menu, Player player, ListTag tag) {
         List<SlotAccessor> slots = new ArrayList<>();
         for (Tag t : tag) {
-            slots.add(SlotAccessorRegistry.getInstance().read(menu, player, (CompoundTag) t));
+            if (t instanceof CompoundTag compoundTag) {
+                slots.add(SlotAccessorRegistry.getInstance().read(menu, player, compoundTag));
+            }
         }
         return slots;
     }
@@ -181,7 +188,9 @@ public class RoughlyEnoughItemsNetwork {
     private static List<InputIngredient<ItemStack>> readInputs(RegistryAccess registryAccess, ListTag tag) {
         List<InputIngredient<ItemStack>> inputs = new ArrayList<>();
         for (Tag t : tag) {
-            CompoundTag compoundTag = (CompoundTag) t;
+            if (!(t instanceof CompoundTag compoundTag)) {
+                continue;
+            }
             InputIngredient<EntryStack<?>> stacks = InputIngredient.of(compoundTag.getInt("Index").orElseThrow(), EntryIngredient.codec().parse(registryAccess.createSerializationContext(NbtOps.INSTANCE), compoundTag.getListOrEmpty("Ingredient")).getOrThrow());
             inputs.add(InputIngredient.withType(stacks, VanillaEntryTypes.ITEM));
         }

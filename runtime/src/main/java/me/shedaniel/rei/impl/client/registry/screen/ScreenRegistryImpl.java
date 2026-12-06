@@ -60,20 +60,22 @@ import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 @ApiStatus.Internal
 @Environment(EnvType.CLIENT)
 public class ScreenRegistryImpl implements ScreenRegistry {
-    private Multimap<Class<? extends Screen>, ClickArea<?>> clickAreas = HashMultimap.create();
+    private volatile Map<Class<? extends Screen>, List<ClickArea<?>>> clickAreas = new ConcurrentHashMap<>();
+    @Nullable
+    private Map<Class<? extends Screen>, List<ClickArea<?>>> stagingClickAreas = null;
     private List<DraggableComponentProvider<Screen, Object>> draggableProviders = new CopyOnWriteArrayList<>();
     private List<DraggableComponentVisitor<Screen>> draggableVisitors = new CopyOnWriteArrayList<>();
     private List<FocusedStackProvider> focusedStackProviders = new CopyOnWriteArrayList<>();
     private List<OverlayDecider> deciders = new CopyOnWriteArrayList<>();
-    private Map<Class<?>, List<OverlayDecider>> cache = new HashMap<>();
-    private ExclusionZones exclusionZones = new ExclusionZonesImpl();
-    private OverlayRendererProvider lastRendererProvider = null;
-    private final ThreadLocal<Class<? extends Screen>> tmpScreen = new ThreadLocal<>();
+    private Map<Class<?>, List<OverlayDecider>> cache = new ConcurrentHashMap<>();
+    private volatile ExclusionZones exclusionZones = new ExclusionZonesImpl();
+    private volatile OverlayRendererProvider lastRendererProvider = null;
     
     @Override
     public ReloadStage getStage() {
@@ -95,15 +97,15 @@ public class ScreenRegistryImpl implements ScreenRegistry {
             return possibleCached;
         }
         
-        tmpScreen.set(screenClass);
-        List<OverlayDecider> deciders = CollectionUtils.filterToList(this.deciders, this::filterResponsible);
-        cache.put(screenClass, deciders);
-        tmpScreen.remove();
-        return deciders;
-    }
-    
-    private boolean filterResponsible(OverlayDecider handler) {
-        return handler.isHandingScreen(tmpScreen.get());
+        List<OverlayDecider> matched = new ArrayList<>();
+        for (OverlayDecider handler : this.deciders) {
+            if (handler.isHandingScreen(screenClass)) {
+                matched.add(handler);
+            }
+        }
+        List<OverlayDecider> snapshot = matched.isEmpty() ? List.of() : List.copyOf(matched);
+        cache.put(screenClass, snapshot);
+        return snapshot;
     }
     
     @Override
@@ -147,8 +149,9 @@ public class ScreenRegistryImpl implements ScreenRegistry {
         for (FocusedStackProvider provider : focusedStackProviders) {
             CompoundEventResult<EntryStack<?>> result = Objects.requireNonNull(provider.provide(screen, mouse));
             if (result.isTrue()) {
-                if (result != null && !result.object().isEmpty())
-                    return result.object();
+                EntryStack<?> object = result.object();
+                if (object != null && !object.isEmpty())
+                    return object;
                 return null;
             } else if (result.isFalse())
                 return null;
@@ -162,7 +165,6 @@ public class ScreenRegistryImpl implements ScreenRegistry {
         deciders.add(decider);
         deciders.sort(Comparator.reverseOrder());
         cache.clear();
-        tmpScreen.remove();
         InternalLogger.getInstance().debug("Added overlay decider: %s [%.2f priority]", decider, decider.getPriority());
     }
     
@@ -223,47 +225,71 @@ public class ScreenRegistryImpl implements ScreenRegistry {
     
     @Override
     public <T extends Screen> void registerClickArea(Class<? extends T> screenClass, ClickArea<T> area) {
-        clickAreas.put(screenClass, area);
+        Map<Class<? extends Screen>, List<ClickArea<?>>> target = this.stagingClickAreas;
+        if (target == null) {
+            target = this.clickAreas;
+        }
+        target.computeIfAbsent(screenClass, $ -> new CopyOnWriteArrayList<>()).add(area);
         InternalLogger.getInstance().debug("Added click area provider for %s: %s", screenClass.getName(), area);
     }
     
     @Override
     public <T extends Screen> List<ClickArea.Result> evaluateClickArea(Class<T> screenClass, ClickArea.ClickAreaContext<T> context) {
-        List<ClickArea.Result> results = new ArrayList<>();
-        for (ClickArea<?> area : this.clickAreas.get(screenClass)) {
+        List<ClickArea<?>> areas = this.clickAreas.get(screenClass);
+        if (areas == null || areas.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<ClickArea.Result> results = null;
+        for (ClickArea<?> area : areas) {
             ClickArea.Result result = ((ClickArea<T>) area).handle(context);
             
             if (result.isSuccessful()) {
+                if (results == null) {
+                    results = new ArrayList<>();
+                }
                 results.add(result);
             }
         }
-        return results;
+        return results == null ? Collections.emptyList() : results;
     }
     
     @Override
     public void startReload() {
-        clickAreas.clear();
+        this.stagingClickAreas = new ConcurrentHashMap<>();
         deciders.clear();
         cache.clear();
         focusedStackProviders.clear();
         draggableProviders.clear();
         draggableVisitors.clear();
-        tmpScreen.remove();
-        if (this.lastRendererProvider != null) {
-            this.lastRendererProvider.onRemoved();
-        }
-        this.lastRendererProvider = null;
+        runOnClientThread(() -> applyRendererProvider(null));
         
         registerDefault();
     }
     
     @Override
     public void endReload() {
-        if (this.lastRendererProvider != null) {
-            this.lastRendererProvider.onRemoved();
+        Map<Class<? extends Screen>, List<ClickArea<?>>> staged = this.stagingClickAreas;
+        if (staged != null) {
+            this.clickAreas = staged;
+            this.stagingClickAreas = null;
         }
-        this.lastRendererProvider = null;
+        runOnClientThread(() -> {
+            applyRendererProvider(null);
+            Screen currentScreen = Minecraft.getInstance().gui.screen();
+            if (currentScreen != null) {
+                getLastRendererProvider(currentScreen);
+            }
+        });
         InternalLogger.getInstance().debug("Registered %d overlay deciders and %d exclusion zones", deciders.size(), exclusionZones.getZonesCount());
+    }
+    
+    private static void runOnClientThread(Runnable task) {
+        Minecraft minecraft = Minecraft.getInstance();
+        if (minecraft.isSameThread()) {
+            task.run();
+        } else {
+            minecraft.execute(task);
+        }
     }
     
     private void registerDefault() {
@@ -347,7 +373,10 @@ public class ScreenRegistryImpl implements ScreenRegistry {
                 Widgets.walk(context.getScreen().children(), DraggableComponentVisitorWidget.class::isInstance)));
     }
     
-    public OverlayRendererProvider getLastRendererProvider(Screen screen) {
+    public OverlayRendererProvider getLastRendererProvider(@Nullable Screen screen) {
+        if (screen == null) {
+            return applyRendererProvider(null);
+        }
         for (OverlayDecider decider : getDeciders(screen)) {
             if (decider.isHandingScreen(screen.getClass())) {
                 OverlayRendererProvider provider = decider.getRendererProvider();

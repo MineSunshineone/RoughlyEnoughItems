@@ -24,16 +24,19 @@
 package me.shedaniel.rei.plugin.common.forge;
 
 import dev.architectury.event.CompoundEventResult;
+import me.shedaniel.rei.api.common.entry.EntryStack;
 import me.shedaniel.rei.api.common.fluid.FluidSupportProvider;
 import me.shedaniel.rei.api.common.util.EntryStacks;
 import me.shedaniel.rei.plugin.common.DefaultPlugin;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.transfer.ResourceHandler;
 import net.neoforged.neoforge.transfer.access.ItemAccess;
 import net.neoforged.neoforge.transfer.fluid.FluidResource;
 
-import java.util.stream.IntStream;
+import java.util.ArrayList;
+import java.util.List;
 
 public class DefaultPluginImpl extends DefaultPlugin {
     @Override
@@ -41,13 +44,22 @@ public class DefaultPluginImpl extends DefaultPlugin {
         super.registerFluidSupport(support);
         support.register(stack -> {
             ItemStack itemStack = stack.getValue();
+            if (itemStack.isEmpty()) return CompoundEventResult.pass();
             ResourceHandler<FluidResource> handler = ItemAccess.forStack(itemStack).getCapability(Capabilities.Fluid.ITEM);
             if (handler != null && handler.size() > 0) {
-                return CompoundEventResult.interruptTrue(IntStream.range(0, handler.size())
-                        .filter(i -> handler.getAmountAsInt(i) > 0)
-                        .mapToObj(i -> handler.getResource(i).toStack(handler.getAmountAsInt(i)))
-                        .map(neoforge -> dev.architectury.fluid.FluidStack.create(neoforge.getFluid(), neoforge.getAmount()))
-                        .map(EntryStacks::of));
+                List<EntryStack<dev.architectury.fluid.FluidStack>> fluidStacks = new ArrayList<>();
+                for (int i = 0; i < handler.size(); i++) {
+                    int amount = handler.getAmountAsInt(i);
+                    if (amount > 0) {
+                        FluidStack neoforge = handler.getResource(i).toStack(amount);
+                        if (!neoforge.isEmpty()) {
+                            fluidStacks.add(EntryStacks.of(dev.architectury.fluid.FluidStack.create(neoforge.getFluid(), neoforge.getAmount(), neoforge.getComponentsPatch())));
+                        }
+                    }
+                }
+                if (!fluidStacks.isEmpty()) {
+                    return CompoundEventResult.interruptTrue(fluidStacks.stream());
+                }
             }
             
             return CompoundEventResult.pass();

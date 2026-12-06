@@ -342,7 +342,7 @@ public abstract class DynamicErrorFreeEntryListWidget<E extends DynamicErrorFree
     }
     
     protected void updateScrollingState(double double_1, double double_2, int int_1) {
-        this.scrolling = int_1 == 0 && double_1 >= (double) this.getScrollbarPosition() && double_1 < (double) (this.getScrollbarPosition() + 6);
+        this.scrolling = int_1 == InputConstants.MOUSE_BUTTON_LEFT && double_1 >= (double) this.getScrollbarPosition() && double_1 < (double) (this.getScrollbarPosition() + 6);
     }
     
     protected int getScrollbarPosition() {
@@ -410,7 +410,7 @@ public abstract class DynamicErrorFreeEntryListWidget<E extends DynamicErrorFree
                 return true;
             }
         }
-        if (amountY == 0) return false;
+        if (amountY == 0 || getItemCount() == 0) return false;
         this.capYPosition(this.getScroll() - amountY * (double) (getMaxScroll() / getItemCount()) / 2.0D);
         return true;
     }
